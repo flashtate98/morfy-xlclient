@@ -391,6 +391,10 @@ layout(std140, set = 3, binding = 4) uniform LightShore {
     vec4 sunColour;   // the sun's direct light (the day's diffuse)
     vec4 wave;
     vec4 camera;
+    // The light per surface (SXC/Water/Medium.h's MediumLightTable): (1 on, the deepest depth (yd), the samples, 0)
+    // and the light at depths spaced as (i / (n - 1))^2 of the deepest (rgb).
+    vec4 depthInfo;
+    vec4 depthLight[24];
 } lightShore;
 layout(set = 3, binding = 5) uniform sampler2D lightShoreField;
 layout(set = 3, binding = 6) uniform sampler2D lightShoreCells;
@@ -401,6 +405,51 @@ float LightsCaustics(vec3 world, float pixel)
 {
     CausticInput c = CausticInput(lightShore.grid, lightShore.caustic, lightShore.sun, lightShore.wave, lightShore.camera);
     return CausticsAt(c, lightShoreField, lightShoreCells, lightShoreWaves, lightShoreRipples, world, pixel);
+}
+
+// The light per surface (kb: underwater, Next 4 step 2): how much of the stock light (the sun and the ambient, as
+// the air's light set gives them) reaches a world point under the terrain water's surface, by its depth there (the
+// shore field's surface, as the caustics read it): the medium's curve where the player is (LightFromAbove x the
+// light's tint, no lower than DarkFloor). 1 above the water, outside the field, for indoor WMO surfaces (they keep
+// the air's light: a dry hull, a cave), and while it's off (the frame lit the stock way).
+vec3 LightsUnderwater(vec3 world)
+{
+    if (lightShore.depthInfo.x < 0.5 || lightShore.grid.z < 0.5 || lightShore.grid.w <= 0.0 || lightSurface.x > 1.5)
+    {
+        return vec3(1.0);
+    }
+
+    CausticInput c = CausticInput(lightShore.grid, lightShore.caustic, lightShore.sun, lightShore.wave, lightShore.camera);
+    vec2 g = CausticCell(c, world.xy);
+    vec2 inside = g - c.grid.xy;
+    vec2 edge = min(inside, vec2(256.0) - inside);
+    float weight = clamp((min(edge.x, edge.y) - 2.0) / 14.0, 0.0, 1.0);   // fading out at the field's edge
+
+    if (weight <= 0.0 || textureLod(lightShoreField, g / 256.0, 0.0).x < -1.0)
+    {
+        return vec3(1.0);   // outside the field, or not under water
+    }
+
+    vec4 cell = texelFetch(lightShoreCells, ivec2(floor(g)) & 255, 0);
+
+    if (cell.z < 0.5 || fract(cell.z) > 0.1)
+    {
+        return vec3(1.0);   // no water, or lava and slime
+    }
+
+    float depth = cell.x - world.z;
+
+    if (depth <= 0.0)
+    {
+        return vec3(1.0);
+    }
+
+    float last = lightShore.depthInfo.z - 1.0;
+    float u = sqrt(clamp(depth / lightShore.depthInfo.y, 0.0, 1.0)) * last;
+    int i = int(floor(u));
+    int j = min(i + 1, int(last));
+    vec3 light = mix(lightShore.depthLight[i].rgb, lightShore.depthLight[j].rgb, u - float(i));
+    return mix(vec3(1.0), light, weight * smoothstep(0.0, 0.5, depth));
 }
 
 #ifndef LIGHTS_COMPUTE // the fog's light volume (FogLights.comp): no screen-space derivatives in compute
@@ -416,6 +465,13 @@ vec4 LightsModelColor(vec4 stock, vec4 viewPos, vec4 viewNormal)
     vec3 faceted = cross(dFdx(viewPos.xyz), dFdy(viewPos.xyz));
     vec3 worldPos = LightsViewToWorld(viewPos.xyz);
     float pixel = length(fwidth(worldPos.xy));   // yd per pixel: the caustics' fine lines
+
+    // The light per surface under the water: the stock light (the sun, the ambient) for this point's depth, before
+    // our lamps join it (they shine where they are). Also with our lights off: the frame keeps the air's light set.
+    if (viewPos.w > 0.5)
+    {
+        stock.rgb *= LightsUnderwater(worldPos);
+    }
 
     if (!LightsOn() || viewPos.w < 0.5)
     {

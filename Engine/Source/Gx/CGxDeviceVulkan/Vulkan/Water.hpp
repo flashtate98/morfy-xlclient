@@ -83,6 +83,8 @@ namespace gxvk::vk::water
         float           sunColour[3] = { 1.0f, 1.0f, 1.0f };   ///< the sun's direct light (the models' caustics)
         float           underGlow[4] = {};   ///< the underwater medium's glow (rgb), w 1 while it draws: the deep the surface mirrors from below
         int             causticDebug = 0;     ///< the terrain's caustics debug view (0 off)
+        float           lightInfo[4] = {};    ///< the light per surface (SXC/Water/Medium.h): 1 on, the deepest depth, the samples, 0
+        float           lightTable[24][4] = {};   ///< the light at each depth (r, g, b, 0)
     };
 
     /// The shore field as the terrain reads it (Vulkan/Cover.cpp binds it to set 2: the swash on the
@@ -109,6 +111,8 @@ namespace gxvk::vk::water
         float       sunColour[4] = {}; ///< the sun's direct light (rgb), 0
         /// The short waves' slopes (cascade 2 alone, a 2D view; GENERAL): the caustics follow them.
         VkImageView ripples = VK_NULL_HANDLE;
+        float       lightInfo[4] = {};        ///< the light per surface: 1 on, the deepest depth, the samples, 0
+        float       lightTable[24][4] = {};   ///< the light at each depth (r, g, b, 0)
     };
 
     ShoreShared Shore();

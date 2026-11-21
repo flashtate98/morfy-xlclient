@@ -118,6 +118,20 @@ namespace SXC::Water {
             return s_setting;
         }
 
+        SXC::Settings::Bool& LightBySurfaceSetting() {
+            static SXC::Settings::Bool s_setting("Liquid", "LightBySurface", true, "Light under water per surface",
+                                                 "Every lit surface under the water takes the light for its own depth below the surface "
+                                                 "(UnderwaterMedium's LightFromAbove, light colour and DarkFloor), indoor WMO surfaces the air's; "
+                                                 "the frame keeps the air's light set. Off: the stock way, the whole frame lit by the camera's "
+                                                 "depth (a dry interior seen from the water dark, the seabed seen from a dry one bright).");
+            return s_setting;
+        }
+
+        // The underwater LightParams' fog, blended aside while the frame keeps the air's light set (SetStockUnderwaterFog).
+        float s_asideColour[3] = { 0.1f, 0.3f, 0.4f };
+        float s_asideEnd = 0.0f;
+        bool s_aside = false;
+
         SXC::Settings::Float& MinGlow() {
             static SXC::Settings::Float s_setting("Liquid", "MinUnderwaterGlow", 0.0f, 0.0f, 1.0f, "Minimum underwater glow",
                                                   "Accessibility: far things under water fade into at least this much of the water's glow, "
@@ -412,6 +426,65 @@ namespace SXC::Water {
         return CameraInOurWater(type, depth);
     }
 
+    bool LightBySurface() {
+        return LightBySurfaceSetting().Get() && s_render && MediumOn().Get() && SXC::Water::Active();
+    }
+
+    void SetStockUnderwaterFog(const float colour[3], float end) {
+        for (int c = 0; c < 3; c++) {
+            s_asideColour[c] = colour[c];
+        }
+
+        s_asideEnd = end;
+        s_aside = true;
+    }
+
+    void MediumLightTable(uint32_t liquidType, float info[4], float table[kLightDepths][4]) {
+        info[0] = info[1] = info[2] = info[3] = 0.0f;
+
+        if (!LightBySurface()) {
+            return;
+        }
+
+        // The curve of the water the camera is in (MediumLighting keeps it), else the one the player is in or near.
+        uint32_t cameraType = 0;
+        float cameraDepth = 0.0f;
+        UpdateKeys(CameraInOurWater(cameraType, cameraDepth) ? cameraType : liquidType);
+        constexpr float kDeepest = 2000.0f;
+
+        for (uint32_t i = 0; i < kLightDepths; i++) {
+            const float t = static_cast<float>(i) / static_cast<float>(kLightDepths - 1);
+            const float depth = kDeepest * t * t;
+            const MediumLook k = At(s_keys, depth, 100.0f);
+            // As MediumLighting lit the frame at the camera's depth: the light from above x its tint (by depth: what's
+            // left of each channel on the way down, the brightest kept), the ambient no lower than the dark floor.
+            float tint[3] = { k.lightColour[0], k.lightColour[1], k.lightColour[2] };
+
+            if (k.lightByDepth) {
+                float left[3], most = 0.0f;
+
+                for (int c = 0; c < 3; c++) {
+                    left[c] = std::exp2(-depth * k.rate[c] / std::max(k.lightLossScale, 1.0f));
+                    most = std::max(most, left[c]);
+                }
+
+                for (int c = 0; c < 3; c++) {
+                    tint[c] *= most > 1e-6f ? left[c] / most : 0.0f;
+                }
+            }
+
+            for (int c = 0; c < 3; c++) {
+                table[i][c] = std::max(std::clamp(k.light, 0.0f, 1.0f) * tint[c], std::clamp(k.darkFloor, 0.0f, 1.0f));
+            }
+
+            table[i][3] = 0.0f;
+        }
+
+        info[0] = 1.0f;
+        info[1] = kDeepest;
+        info[2] = static_cast<float>(kLightDepths);
+    }
+
     void MediumLighting() {
         uint32_t liquidType = 0;
         float depth = 0.0f;
@@ -459,7 +532,11 @@ namespace SXC::Water {
         DayNight::DNInfo& info = *DayNight::GetInfo();
         s_depth = s_preview ? s_previewDepth : (under ? std::max(depth, 0.0f) : 0.0f);
         UpdateKeys(liquidType);
-        const float stockEnd = under && info.m_fog.m_end > 1.0f ? info.m_fog.m_end : (s_stockEnd > 1.0f ? s_stockEnd : 100.0f);
+        // The stock underwater fog: the frame's while it uses the underwater light set, else the one blended aside
+        // (the light per surface keeps the frame on the air's).
+        const bool bySurface = LightBySurface() && s_aside;
+        const float underEnd = bySurface ? s_asideEnd : info.m_fog.m_end;
+        const float stockEnd = under && underEnd > 1.0f ? underEnd : (s_stockEnd > 1.0f ? s_stockEnd : 100.0f);
         const MediumLook target = At(s_keys, s_depth, stockEnd);
 
         // Smoothed, so moving between places (another curve) or diving fast fades over a second or so; the
@@ -475,7 +552,12 @@ namespace SXC::Water {
 
         // The glow: the stock underwater fog's colour (this frame's, before we touch the fog), its brightness
         // with our hue, or ours. Above the still surface (the stock fog is the air's) the last one under water.
-        if (under) {
+        if (under && bySurface) {
+            s_stock[0] = s_asideColour[0];
+            s_stock[1] = s_asideColour[1];
+            s_stock[2] = s_asideColour[2];
+            s_stockEnd = s_asideEnd;
+        } else if (under) {
             s_stock[0] = info.m_fog.m_color.r / 255.0f;
             s_stock[1] = info.m_fog.m_color.g / 255.0f;
             s_stock[2] = info.m_fog.m_color.b / 255.0f;
@@ -546,6 +628,11 @@ namespace SXC::Water {
         // how far the world draws).
         info.m_fog.m_end = std::max(s_visibility * 1.25f, 10.0f);
         info.m_fog.m_start = info.m_fog.m_end * 0.9f;
+
+        // The light per surface takes it (each surface by its own depth, Lights.glsl): the frame's light stays the air's.
+        if (bySurface) {
+            return;
+        }
 
         // The light from above (instead of the stock darkening): the sun by it, the ambient no lower than the
         // dark floor.

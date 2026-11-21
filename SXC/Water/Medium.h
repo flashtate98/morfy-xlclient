@@ -43,6 +43,24 @@ namespace SXC::Water {
     // depth is skipped.
     bool MediumTakesLight();
 
+    // The light per surface (kb: underwater, Next 4 step 2; [Liquid] LightBySurface): every lit surface under the
+    // water takes the light for its own depth below the local surface (Lights.glsl's LightsUnderwater: the shore
+    // field's surface around the player), indoor WMO surfaces the air's. While it does, the frame keeps the air's
+    // light set (DayNight::SetColors doesn't switch to the underwater LightParams) and the medium no longer dims the
+    // frame's sun and ambient by the camera's depth.
+    bool LightBySurface();
+
+    // The light at depths 0 .. 2000 yd (the medium's curve where the player is: LightFromAbove x the light's tint,
+    // no lower than DarkFloor), kLightDepths samples spaced as (i / (n - 1))^2: `info` (1 on, the deepest depth, the
+    // samples, 0) and per sample (r, g, b, 0). FillWaves, for the device (the lights' set 3), with the LiquidType of
+    // the water the player is in or near (its curve; the camera's while it is under).
+    constexpr uint32_t kLightDepths = 24;
+    void MediumLightTable(uint32_t liquidType, float info[4], float table[kLightDepths][4]);
+
+    // DayNight::SetColors, while the frame keeps the air's light set under water: the underwater LightParams' fog
+    // (its colour 0..1, its end), blended aside, for the medium's Stock and Hue colours and its stock visibility.
+    void SetStockUnderwaterFog(const float colour[3], float end);
+
     // World's lighting update, after DayNight::UpdateFog: this frame's medium for the camera; the stock fog
     // pushed out past the medium's visibility (it also sets how far the world draws), the sun and ambient
     // dimmed and tinted by the light from above.

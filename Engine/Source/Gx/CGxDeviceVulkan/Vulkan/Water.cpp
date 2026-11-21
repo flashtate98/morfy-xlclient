@@ -1026,6 +1026,8 @@ namespace
         std::memcpy(s.shared.sun, in.shore.sun, 3 * sizeof(float));
         s.shared.sun[3] = in.shore.clouds;
         std::memcpy(s.shared.sunColour, in.shore.sunColour, 3 * sizeof(float));
+        std::memcpy(s.shared.lightInfo, in.shore.lightInfo, sizeof s.shared.lightInfo);     // SXC: the light per surface
+        std::memcpy(s.shared.lightTable, in.shore.lightTable, sizeof s.shared.lightTable);
         s.sharedSerial   = serial;
     }
 

@@ -788,6 +788,8 @@ namespace SXC::Water {
         SXC::Water::RideAsk(waves);
         SXC::Water::FillRipples(waves, cameraPos, false);
         SXC::Water::Portals::Fill(waves);   // the viewer's exterior portals: no world water inside a dry hull
+        static_assert(sizeof waves.lightTable / sizeof waves.lightTable[0] == SXC::Water::kLightDepths, "the light per surface's samples");
+        SXC::Water::MediumLightTable(s_typeHere, waves.lightInfo, waves.lightTable);   // the light per surface, by depth
 
         return sea;
     }

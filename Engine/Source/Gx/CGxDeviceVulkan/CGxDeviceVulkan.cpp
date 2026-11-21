@@ -811,6 +811,8 @@ bool CGxDeviceVulkan::SxcWaterCapture(const SXC::Water::Waves& waves, bool* firs
     std::memcpy(in.shore.sunColour, waves.sunColour, sizeof in.shore.sunColour);
     std::memcpy(in.shore.underGlow, waves.underGlow, sizeof in.shore.underGlow);
     in.shore.causticDebug = waves.causticDebug;
+    std::memcpy(in.shore.lightInfo, waves.lightInfo, sizeof in.shore.lightInfo);   // SXC: the light per surface
+    std::memcpy(in.shore.lightTable, waves.lightTable, sizeof in.shore.lightTable);
     in.query.ask = waves.queryAsk;
     in.prepareOnly = waves.prepareOnly;
     in.fresh = waves.fresh;

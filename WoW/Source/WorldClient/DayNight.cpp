@@ -2739,6 +2739,27 @@ void DayNight::SetColors() {
     const LiquidTypeRec* liquid = liquidStatus ? g_liquidTypeDB.GetRecord(liquidStatus) : nullptr;
     bool liquidLight = liquid && liquid->m_lightID != 0;
 
+    // SXC: the light per surface (SXC/Water/Medium.h): under our water the frame keeps the air's light set (each
+    // surface darkens by its own depth); the underwater set's fog is blended aside for the medium's colours.
+    if (liquidStatus && DayNight::g_areaLights.m_count && SXC::Water::LightBySurface() && SXC::Water::MediumTakesLight()) {
+        const float progression = info.m_dayProgression * 2880.0f;
+        const int32_t time = CMath::fint_(progression - 0.5f);
+        CurrentLight aside;
+
+        if (liquidLight) {
+            DayNight::CalcColors(time, &aside, g_lightParamsDB.GetRecord(liquid->m_lightID));
+        } else {
+            DayNight::CalcColors(time, &aside, DayNight::GetLightParams(DayNight::g_areaLights.m_data[0], 1));
+            DayNight::DoAreaLights(&aside, liquidStatus);
+        }
+
+        const float colour[3] = { aside.m_skyColors[5].r / 255.0f, aside.m_skyColors[5].g / 255.0f, aside.m_skyColors[5].b / 255.0f };
+        SXC::Water::SetStockUnderwaterFog(colour, aside.m_fogEnd);
+        liquidStatus = 0;
+        liquid = nullptr;
+        liquidLight = false;
+    }
+
     for (int32_t i = 0; i < 3; i++) {
         info.m_blendSkyboxWeight[i] = 0.0f;
         info.m_blendSkybox[i] = nullptr;

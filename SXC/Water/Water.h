@@ -94,6 +94,10 @@ namespace SXC::Water {
         // Underwater Map + bit 1 the handling on, 0: the device's) and the hull's box (world to a unit cube, rows).
         float portalInfo[4] = {};
         float hullBox[3][4] = {};
+        // The light per surface (SXC/Water/Medium.h's MediumLightTable): (1 on, the deepest depth, the samples, 0)
+        // and the light at each depth (r, g, b, 0), for the lights' set 3.
+        float lightInfo[4] = {};
+        float lightTable[24][4] = {};
     };
 
     // The device's copy of the scene behind the water and its waves, once per frame (later calls the same

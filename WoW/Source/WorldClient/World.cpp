@@ -1416,7 +1416,7 @@ void DayNight::Update(int32_t reset, const C3Vector* cameraPos) {
     DNInfo* info = DayNight::GetInfo();
     int32_t fogMode = static_cast<uint32_t>(g_theGxDevicePtr->Caps().m_shaderTargets[0]) > 1;
 
-    if (s_mapId < 530) {
+    if (s_mapId < 530 && !DayNight::SoftFogEverywhere()) {   // SXC: or the soft mode everywhere, as Cataclysm
         fogMode = 0;
     }
 

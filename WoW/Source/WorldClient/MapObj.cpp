@@ -65,8 +65,10 @@
 #include "SXC/Wmo/Wmo.h"        // SXC: our WMO shader's seam
 #include "SXC/Log.h"            // SXC: the liquid windows' bump
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
+#include <algorithm>
 #include <mutex>
 #include <unordered_map>
+#include "SXC/Settings/Settings.h"  // SXC: WMO doodads to the group they stand in
 
 // STATIC: 0x00AEE008
 uint32_t CMapObj::s_maxLiquidQueryDepth = 2;
@@ -2927,8 +2929,67 @@ void CMapObjDef::CullMapObjDefGroupFromExterior(CMapObjDefGroup* mapObjDefGroup,
 
 // VERIFY: 7164266f manual
 // OFFSET: 0x007BF740
+// SXC: a doodad listed (MODR) by a group it lies far outside of, while it stands inside another group: Blizzard's
+// WMOs have such slips in about one in ten (Seyri, 2026-11-21: patch-V's 392 WMOs with doodads, 38 with 224 placements,
+// Cataclysm to The War Within; the Crestfall tunnel's bush popping in, lit as outdoors). Drawn with the group that
+// lists it, the doodad only shows while that group is visible and takes that group's light. The group it stands in
+// (the smallest holding it; the groups' boxes are the root's), or null to keep the listing group.
+static SXC::Settings::Bool& FixDoodadGroups() {
+    static SXC::Settings::Bool s_setting("Wmo", "FixDoodadGroups", true, "WMOs: doodads to the group they stand in",
+        "A WMO doodad listed by a group it lies more than 5 yd outside of, while it stands inside another group, is drawn and "
+        "lit with the group it stands in (a slip in about one in ten of Blizzard's WMOs: the doodad popped in only while the "
+        "wrong group was visible, lit as outdoors). The log names each one moved. Takes effect for WMOs loaded afterwards.");
+    return s_setting;
+}
+
+static CMapObjDefGroup* DoodadHolder(CMapObj* mapObj, CMapObjDef* mapObjDef, uint32_t listing, uint16_t doodadRef, const C3Vector& pos) {
+    auto gap = [&pos](const CAaBox& box) {
+        const float dx = std::max({ box.b.x - pos.x, 0.0f, pos.x - box.t.x });
+        const float dy = std::max({ box.b.y - pos.y, 0.0f, pos.y - box.t.y });
+        const float dz = std::max({ box.b.z - pos.z, 0.0f, pos.z - box.t.z });
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    };
+
+    CAaBox box;
+    mapObj->GetGroupBounds(&box, static_cast<int32_t>(listing));
+    const float outside = gap(box);
+
+    if (outside <= 5.0f) {
+        return nullptr;
+    }
+
+    int32_t best = -1;
+    float bestVolume = 0.0f;
+
+    for (int32_t g = 0; g < mapObj->m_groupInfoCount; g++) {
+        mapObj->GetGroupBounds(&box, g);
+        const float volume = (box.t.x - box.b.x) * (box.t.y - box.b.y) * (box.t.z - box.b.z);
+
+        if (static_cast<uint32_t>(g) != listing && gap(box) == 0.0f && (best < 0 || volume < bestVolume)) {
+            best = g;
+            bestVolume = volume;
+        }
+    }
+
+    const uint32_t defGroups = mapObjDef->m_defGroups.m_count == 0xFFFFFFFF ? mapObjDef->m_defGroups.m_dynamic.m_count : mapObjDef->m_defGroups.m_count;
+
+    if (best < 0 || static_cast<uint32_t>(best) >= defGroups) {
+        return nullptr;
+    }
+
+    char key[320];
+    SStrPrintf(key, sizeof(key), "wmo-doodad-group %s %u", mapObj->m_wmoName, doodadRef);
+    SXC::LogOnce(key, "WMO doodads: %s placement %u listed by group %u (%.0f yd outside it), drawn with group %d it stands in",
+                 mapObj->m_wmoName, doodadRef, listing, outside, best);
+    return mapObjDef->m_defGroups[best];
+}
+
 void CMapObj::CreateRefs(CMapObj* mapObj, CMapObjGroup* mapObjGroup, CMapObjDef* mapObjDef, CMapObjDefGroup* mapObjDefGroup) {
+    const bool fixGroups = FixDoodadGroups().Get();
+    CMapObjDefGroup* const listingGroup = mapObjDefGroup;
+
     for (uint32_t i = 0; i < static_cast<uint32_t>(mapObjGroup->m_doodadRefListCount); i++) {
+        mapObjDefGroup = listingGroup;
         uint16_t doodadRef = mapObjGroup->m_doodadRefList[i];
         int32_t doodadSet = mapObj->GetDoodadSet(doodadRef);
         int32_t overrideSet = 0;
@@ -2954,6 +3015,14 @@ void CMapObj::CreateRefs(CMapObj* mapObj, CMapObjGroup* mapObjGroup, CMapObjDef*
         }
 
         SMODoodadDef* doodadDef = &mapObj->m_doodadDefList[doodadRef];
+
+        // SXC: listed by the wrong group: drawn and lit with the group it stands in.
+        if (fixGroups) {
+            if (CMapObjDefGroup* holder = DoodadHolder(mapObj, mapObjDef, listingGroup->m_groupNum, doodadRef, doodadDef->m_position)) {
+                mapObjDefGroup = holder;
+            }
+        }
+
         CMapDoodadDef* mapDoodadDef = CMap::CreateDoodadDef(doodadRef, doodadDef, &mapObj->m_doodadNameList[doodadDef->m_flags & 0xFFFFFF], mapObjDef->m_hashval + 1, &mapObjDef->m_mat, static_cast<uint16_t>(overrideSet));
         CMapBaseObjLink* link = CMap::AllocBaseObjLink(mapDoodadDef);
         link->m_ref = mapObjDefGroup;
@@ -2972,7 +3041,7 @@ void CMapObj::CreateRefs(CMapObj* mapObj, CMapObjGroup* mapObjGroup, CMapObjDef*
         }
     }
 
-    mapObjDefGroup->m_flags = static_cast<MapObjFlag>(mapObjDefGroup->m_flags | 0x8);
+    listingGroup->m_flags = static_cast<MapObjFlag>(listingGroup->m_flags | 0x8);
 }
 
 // VERIFY: 3943554d auto

@@ -355,6 +355,9 @@ namespace MapObjCata {
     // The liquid windows' bump (XTextures\FX\blobbybump.blp, Cataclysm's FFX::PassWaterWindow), loaded on first use;
     // null where the client hasn't the file (WmoWindow.frag then makes its own ripples).
     CGxTex* WindowBump();
+    // Whether a WMO has liquid windows (a material our shader draws as 10 or 14): a hull that looks into the water
+    // (the water beyond a dry interior, SXC/Water/Portals.h).
+    bool HasLiquidWindows(const CMapObj* mapObj);
 }
 
 struct SMOPortal {

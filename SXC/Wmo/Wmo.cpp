@@ -1,6 +1,8 @@
 #include "SXC/Wmo/Wmo.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <unordered_map>
 #include "SXC/Api/sxc_world.h"
 #include "SXC/Settings/Settings.h"
@@ -90,10 +92,18 @@ namespace {
 
     SXC::Settings::Int& WindowCullSetting() {
         static SXC::Settings::Int s_cull("Wmo", "WindowCull", 0, 0, 2, "WMOs: liquid windows' culling",
-            "Which faces of the liquid windows (shaders 10, 14: the submarines, the Uldum dam) are drawn: 0 both, as Cataclysm's "
-            "portal effects (FFX::SetupGx turns the culling off); 1 the front faces only, as the WMO's own batches; 2 the back "
-            "faces only. For comparing in game (Seyri, 2026-11-21: thick windows show their frame's back sides with 0).");
+            "Which faces of the liquid windows (shaders 10, 14: the submarines, the Uldum dam) are drawn: 0 both, as Cataclysm "
+            "(FFX::SetupGx turns the culling off; their materials are two-sided, flag 0x4, and the submarine's metal bars around "
+            "the glass are part of its mesh); 1 the faces toward the camera; 2 those away from it.");
         return s_cull;
+    }
+
+    SXC::Settings::Bool& WindowRimSetting() {
+        static SXC::Settings::Bool s_rim("Wmo", "WindowRim", true, "WMOs: liquid windows' rim as solid glass",
+            "Thick liquid windows (the submarines) are one mesh with holes between their inner and outer side, through which "
+            "the hull's culled walls show. On: where the view enters such glass but finds no far side while one lies close "
+            "by, it is drawn as solid glass. Single-sided panes stay clear.");
+        return s_rim;
     }
 
     TerrainBlendSettings& TerrainBlend() {
@@ -180,7 +190,7 @@ namespace SXC::Wmo {
         out[0] = map && (map->m_flags & 0x4000) ? 1.0f : 0.0f;
         out[1] = static_cast<float>(ms % 100000) * 0.00001f;
         out[2] = s_windowBump ? 1.0f : 0.0f;
-        out[3] = 0.0f;
+        out[3] = WindowRimSetting().Get() ? 1.0f : 0.0f;   // the thick glass's rim (the glass pass, Vulkan/WmoWindows)
     }
 
     int WindowCull() {
@@ -190,6 +200,7 @@ namespace SXC::Wmo {
     void SetWindowBump(bool have) {
         s_windowBump = have;
     }
+
 
     void SetWindowPass(WindowPassFn pending, WindowPassFn pass) {
         s_windowsPending = pending;

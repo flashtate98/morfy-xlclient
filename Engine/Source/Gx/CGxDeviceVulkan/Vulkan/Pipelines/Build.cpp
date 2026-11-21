@@ -390,7 +390,7 @@ namespace
         }
         if (v == VertexProgram::Wmo) return true;
         // SXC: and the liquid windows' (Vulkan/WmoWindows).
-        if ((v == VertexProgram::WmoWindow) != (f == FragmentProgram::WmoWindow))
+        if ((v == VertexProgram::WmoWindow) != (f == FragmentProgram::WmoWindow || f == FragmentProgram::WmoGlass || f == FragmentProgram::WmoGlassFar))
         {
             why = "the liquid windows' shader is paired with another program";
             return false;

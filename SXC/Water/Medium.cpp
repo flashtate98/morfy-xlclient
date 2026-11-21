@@ -1,5 +1,6 @@
 // The underwater medium (SXC/Water/Medium.h).
 #include "SXC/Water/Medium.h"
+#include "SXC/Water/Portals.h"
 #include "SXC/Water/Ride.h"
 #include "SXC/Water/Surface.h"
 #include "SXC/Water/Water.h"
@@ -430,7 +431,9 @@ namespace SXC::Water {
         const bool haveCamera = frame && frame->m_camera;
         const C3Vector camera = haveCamera ? frame->m_camera->m_position : C3Vector();
         const bool usable = s_render && MediumOn().Get() && SXC::Water::Active();
-        const bool line = usable && WaterlineOn().Get() && haveCamera && CameraWater(surface, slopeX, slopeY, lineType, &still, &reach);
+        // Not inside a dry hull with liquid windows: the terrain's water outside it doesn't reach the camera.
+        const bool line = usable && WaterlineOn().Get() && haveCamera && !SXC::Water::Portals::CameraInDryHull()
+                          && CameraWater(surface, slopeX, slopeY, lineType, &still, &reach);
         const bool cameraUnder = line ? camera.z < surface : under;
 
         if (s_cameraWasUnder && !cameraUnder) {

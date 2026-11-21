@@ -5,6 +5,7 @@
 // constants, then ours.
 #include "SXC/Water/Water.h"
 #include "SXC/Water/Medium.h"
+#include "SXC/Water/Portals.h"
 #include "SXC/Water/Ride.h"
 #include "SXC/Water/Ripples.h"
 #include "SXC/Water/Flow.h"
@@ -786,6 +787,7 @@ namespace SXC::Water {
         std::memcpy(waves.queryLook, &packed[16], sizeof waves.queryLook);
         SXC::Water::RideAsk(waves);
         SXC::Water::FillRipples(waves, cameraPos, false);
+        SXC::Water::Portals::Fill(waves);   // the viewer's exterior portals: no world water inside a dry hull
 
         return sea;
     }
@@ -903,6 +905,10 @@ namespace SXC::Water {
         ImGui::TextDisabled("  stock by material: 0: %u  1: %u  2: %u  3: %u  4+: %u", c.stockMaterials[0], c.stockMaterials[1], c.stockMaterials[2],
                             c.stockMaterials[3], c.stockMaterials[4] + c.stockMaterials[5] + c.stockMaterials[6] + c.stockMaterials[7]);
         ImGui::Checkbox("Hide everything not drawn by us (test)", &s_hideStock);
+
+        if (ImGui::CollapsingHeader("Dry interiors")) {
+            SXC::Water::Portals::DrawPanel();
+        }
 
         if (ImGui::Button("Rebuild waves")) {
             s_rebuildWaves = true;

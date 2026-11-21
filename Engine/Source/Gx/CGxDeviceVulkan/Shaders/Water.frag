@@ -47,6 +47,7 @@ layout(set = 0, binding = 0) uniform sampler2D s0;
 layout(set = 2, binding = 0) uniform sampler2D sceneColour;
 layout(set = 2, binding = 1) uniform sampler2D sceneW;
 #include "WaterScene.glsl"
+#include "WaterGlass.glsl"
 #include "WaterShore.glsl"
 // The waves (step 3, WaterWaves.glsl): per cascade the height's slopes, the Jacobian (below 1 the crest
 // folds), the height.
@@ -412,6 +413,37 @@ void main()
     if (regs.v[55].x > 0.5 ? vNear < 0.999 : regs.p[14].w > 1.5 && NearCovers(world.xy))
     {
         discard;
+    }
+
+    // The world's water (p14.w: terrain liquid, the near mesh too) never inside a hull with liquid windows (10, 14;
+    // kb: underwater, Next 4). The WMO's own liquids stay. The glass bounds it (WaterGlass.glsl: where the view
+    // enters a window and where it leaves one): from inside (scene.portal.x, SXC/Water/Portals.h) the water counts
+    // only beyond the glass, or, where no glass is in view, outside the hull's box (an open hatch; a portal lies
+    // inside the fishbowl glass, so it bounds nothing); from outside, the water seen through a window lies inside.
+    if (regs.p[14].w > 0.5 && (scene.portal.x > 0.5 || (scene.portal.w > 0.5 && scene.portal.z >= 2.0)))
+    {
+        ivec2 pixel = ivec2(gl_FragCoord.xy);
+        float waterW = 1.0 / max(gl_FragCoord.w, 1e-6);
+        float entry = scene.portal.w > 0.5 ? GlassAt(glassEntry, pixel) : 0.0;
+        float leave = scene.portal.w > 0.5 ? GlassAt(glassExit, pixel) : 0.0;
+        float next = scene.portal.w > 0.5 ? GlassAt(glassNext, pixel) : 0.0;   // the next window after leaving the first
+        bool inside;
+
+        if (scene.portal.x > 0.5)
+        {
+            float far = max(entry, leave);
+            inside = far > 0.0 ? waterW < far : InCameraHull(world);
+        }
+        else
+        {
+            float far = leave > 0.0 ? leave : entry;   // a single-sided pane has only the one
+            inside = far > 0.0 && waterW > far && !(next > 0.0 && waterW > next);   // out again through the next window
+        }
+
+        if (inside)
+        {
+            discard;
+        }
     }
 
     vec4 tint = texture(s0, vTint);

@@ -784,6 +784,8 @@ bool CGxDeviceVulkan::SxcWaterCapture(const SXC::Water::Waves& waves, bool* firs
     in.waves.mirror = waves.mirror;
     in.waves.mirrorZ = waves.mirrorZ;
     in.waves.mirrorFade = waves.mirrorFade;
+    std::memcpy(in.waves.portalInfo, waves.portalInfo, sizeof in.waves.portalInfo);   // SXC: the liquid windows' hull
+    std::memcpy(in.waves.hullBox, waves.hullBox, sizeof in.waves.hullBox);
     in.looks.index = waves.lookIndex;
     in.looks.palette = waves.lookPalette;
     in.looks.count = waves.lookCount;
@@ -884,6 +886,7 @@ void CGxDeviceVulkan::IDestroyVulkan() {
     gxvk::vk::medium::Shutdown();  // SXC:
     gxvk::vk::ripples::Shutdown();  // SXC:
     gxvk::vk::view::Shutdown();  // SXC:
+    gxvk::vk::wmowindows::Shutdown();  // SXC: the liquid windows' glass targets
     frame::Destroy();
     pipelines::Shutdown();
     present::Shutdown();

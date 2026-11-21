@@ -1898,6 +1898,13 @@ void CSortTable::BuildPlanes(const C3Vector& dir, const C3Vector& origin) {
     }
 }
 
+// SXC: how many of the camera's groups ask for their own water: all of them in a WMO with liquid windows, else the
+// first only (stock).
+static uint32_t CameraInWindowHullGroups() {
+    const CMapObjDef* def = CWorldScene::s_viewerMapObjDef;
+    return def && MapObjCata::HasLiquidWindows(def->m_owner) ? CWorldScene::s_viewerMapObjGroups.m_count : 1u;
+}
+
 // VERIFY: 96c18245 manual
 // OFFSET: 0x00790920
 void CWorldScene::UpdateViewerLiquid() {
@@ -1917,6 +1924,16 @@ void CWorldScene::UpdateViewerLiquid() {
 
         if (group && group->QueryLiquid(local, &liquidType, &level)) {
             s_viewerLiquidDepth = level - local.z;
+        }
+
+        // SXC: in a WMO with liquid windows (a submarine's moonpool, kb: underwater Next 4), every group the camera is
+        // in asks for its own water, not only the first (the view flipped between water and air as the first changed).
+        for (uint32_t i = 1; !liquidType && i < CameraInWindowHullGroups(); i++) {
+            CMapObjGroup* other = CWorldScene::s_viewerMapObjDef->m_owner->GetGroup(CWorldScene::s_viewerMapObjGroups.m_data[i], 0);
+
+            if (other && other->QueryLiquid(local, &liquidType, &level)) {
+                s_viewerLiquidDepth = level - local.z;
+            }
         }
     }
 

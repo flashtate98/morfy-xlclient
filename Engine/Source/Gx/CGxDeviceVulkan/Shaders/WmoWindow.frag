@@ -16,7 +16,10 @@
 //           h = normalize((0, 0, 1) - (v.x, v.y, -|v.z|))
 //   alpha   (the depth behind - the glass's) x 0.5, blended over the scene (GxBlend_Alpha)
 // The registers: pc.xform[0] = (1 water / 0 submarine, the time t: (ms mod 100000) x 1e-5, 1 when blobbybump.blp is
-// bound, 0). Without it (a 3.3.5 client lacks the file) a bump of our own: smooth noise, its slopes as the normal.
+// bound, 1 to fill the thick glass's rim). Without the bump (a 3.3.5 client lacks the file) one of our own: smooth
+// noise, its slopes as the normal.
+// The GLASS build (Vulkan/WmoWindows, before the water): the view's w at the glass, packed into the target's four
+// bytes (WaterGlass.glsl), where it lies in front of the scene; the depth test keeps the nearest.
 
 layout(location = 1) in float inBlend;   // the blend set's alpha (MOCV2): how far the glass bends what's behind
 layout(location = 2) in vec2 inTex0;
@@ -28,15 +31,15 @@ layout(location = 0) out vec4 oC0;
 layout(set = 0, binding = 1) uniform sampler2D sBump;   // XTextures\FX\blobbybump.blp (MapObj.cpp binds it on stage 1)
 
 // The water's set 2 (Vulkan/Water: the scene behind, copied before the frame's first water draw): the colour,
-// the view's w, and the front of its parameter block (WaterScene.glsl).
+// the view's w, and its parameter block (WaterScene.glsl).
 layout(set = 2, binding = 0) uniform sampler2D sceneColour;
 layout(set = 2, binding = 1) uniform sampler2D sceneW;
-layout(std140, set = 2, binding = 2) uniform WaterScene {
-    vec4 viewport;
-    vec4 extent;      // the target (width, height, 1 / width, 1 / height)
-} scene;
+#include "WaterScene.glsl"
 
 #include "Push.glsl"
+#if !defined(GLASS) || defined(FAR)
+#include "WaterGlass.glsl"
+#endif
 
 // Our stand-in for blobbybump.blp: a soft blob field (two octaves of value noise), its slopes as a tangent-space
 // normal packed as a normal map is (x 0.5 + 0.5), tiling over the UVs.
@@ -65,13 +68,56 @@ vec3 Bump(vec2 uv)
 
 void main()
 {
-    // The surface's tangent frame from the pixel's derivatives (as Wmo.frag's ViewInTangentSpace), in view space.
-    // Two-sided (as Cataclysm's pass, culling off): from behind, the surface's normal turned toward the viewer, so both
+#if defined(GLASS)
+    // Glass hidden behind the scene counts too (Seyri, 2026-11-21: metal covering the glass from inside; what lies
+    // beyond hidden glass is hidden as well, so it bounds nothing wrongly).
+    float w = 1.0 / max(gl_FragCoord.w, 1e-6);
+#if defined(FAR)
+    // The next window the view enters, beyond where it left the first.
+    ivec2 farPixel = ivec2(gl_FragCoord.xy);
+    float left = max(GlassAt(glassEntry, farPixel), GlassAt(glassExit, farPixel));
+
+    if (left <= 0.0 || w <= left + 0.05)
+    {
+        discard;
+    }
+#endif
+    oC0 = unpackUnorm4x8(floatBitsToUint(w));
+    return;
+#else
+    // The derivatives first, in uniform control flow (the rim and the view through the hull return early). The
+    // surface's normal, two-sided (as Cataclysm's pass, culling off): from behind turned toward the viewer, so both
     // sides look alike (seen from inside a submarine).
     vec3 n0 = normalize(inNormal);
     n0 = dot(n0, inView) > 0.0 ? -n0 : n0;
     vec3 dp1 = dFdx(inView), dp2 = dFdy(inView);
     vec2 duv1 = dFdx(inTex0), duv2 = dFdy(inTex0);
+
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+
+    // The thick glass's rim (Seyri, 2026-11-21: one mesh with holes between its inner and outer side, the hull's
+    // culled walls seen through them): where the view enters the glass but finds no far side while one lies close
+    // by, solid glass. A single-sided pane has no far side anywhere and stays clear. (Wmo/WindowRim.)
+    if (pc.xform[0].w > 0.5 && scene.portal.w > 0.5 && GlassAt(glassExit, pixel) <= 0.0)
+    {
+        const ivec2 ring[8] = ivec2[8](ivec2(6, 0), ivec2(-6, 0), ivec2(0, 6), ivec2(0, -6), ivec2(4, 4), ivec2(-4, 4), ivec2(4, -4), ivec2(-4, -4));
+        bool near = false;
+
+        for (int i = 0; i < 8 && !near; i++)
+        {
+            near = GlassAt(glassExit, pixel + ring[i]) > 0.0;
+        }
+
+        if (near)
+        {
+            vec3 behind = textureLod(sceneColour, gl_FragCoord.xy * scene.extent.zw, 0.0).rgb;
+            oC0 = vec4(mix(behind, vec3(0.3, 0.7, 0.6) * 0.3, 0.85), 1.0);
+            return;
+        }
+    }
+
+
+    // The surface's tangent frame from the pixel's derivatives (as Wmo.frag's ViewInTangentSpace), in view space.
     vec3 dp2perp = cross(dp2, n0), dp1perp = cross(n0, dp1);
     vec3 t = dp2perp * duv1.x + dp1perp * duv2.x;
     vec3 b = dp2perp * duv1.y + dp1perp * duv2.y;
@@ -113,4 +159,5 @@ void main()
     // The glass fades where what's behind touches it.
     float alpha = clamp((textureLod(sceneW, here, 0.0).r - glassW) * 0.5, 0.0, 1.0);
     oC0 = vec4(colour, alpha);
+#endif
 }

@@ -36,6 +36,10 @@ namespace gxvk::vk::water
         bool  mirror  = false;    ///< the mirror (Vulkan/View.cpp) is drawn at this plane (world z) this frame,
         float mirrorZ = 0.0f;
         float mirrorFade = 1.0f;  ///< this much of it (fading in while the water is far off)
+        /// The water and the liquid windows (SXC/Water/Portals.h): (1 inside a dry hull with liquid windows, 0, bit 0
+        /// an Underwater Map + bit 1 the handling on, 0) and the hull's box (world to a unit cube, rows).
+        float portalInfo[4] = {};
+        float hullBox[3][4] = {};
     };
 
     /// The look grid (SXC/Water/Surface.h): per terrain chunk around the player an index into a palette of

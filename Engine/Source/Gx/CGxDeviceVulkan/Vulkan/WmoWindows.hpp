@@ -22,10 +22,27 @@ namespace gxvk::vk::wmowindows
     /// Whether this frame recorded any.
     bool Pending(uint64_t serial);
 
-    /// This frame's recorded windows, and the last flush's drawn as windows and drawn as their material instead.
+    /// The glass's depth (Shaders/WaterGlass.glsl): this frame's windows drawn again, depth only, into three targets: the
+    /// faces toward the camera, those away from it (WmoWindow.frag's GLASS build), and (`next`, when the water's set
+    /// names the first two) the faces toward the camera beyond where the view left the first window (GLASS and FAR),
+    /// right after the water's scene copy and before any water. GlassPossible: whether it will be drawn this frame
+    /// (windows recorded, the targets there, the mirror not recording); DrawGlass draws it (false: not).
+    bool GlassPossible(uint64_t serial);
+    bool DrawGlass(uint64_t serial, uint32_t slot, bool next);
+
+    /// A glass target (0 entering, 1 leaving, 2 entering the next) once drawn (in SHADER_READ_ONLY_OPTIMAL from then
+    /// on), else null; GlassDrawn says whether they hold this frame's.
+    VkImageView GlassView(uint32_t side);
+    bool GlassDrawn(uint64_t serial);
+
+    /// The glass targets, after the device is idle.
+    void Shutdown();
+
+    /// This frame's recorded windows, the last flush's drawn as windows and drawn as their material instead, and the
+    /// windows in the last glass pass.
     struct Stats
     {
-        uint32_t recorded = 0, drawn = 0, leftOut = 0;
+        uint32_t recorded = 0, drawn = 0, leftOut = 0, glass = 0;
     };
     Stats GetStats();
 }

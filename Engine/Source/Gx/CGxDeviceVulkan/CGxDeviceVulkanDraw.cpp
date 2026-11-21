@@ -17,7 +17,6 @@
 #include "SXC/Cover/Cover.h"  // SXC: projected textures on the raised covers
 #include "SXC/Lights/Lights.h"  // SXC: the draw's glow
 #include "SXC/Profiler/Profiler.h"  // SXC: the frame profiler's draw count
-
 namespace frame     = gxvk::vk::frame;
 namespace pipelines = gxvk::vk::pipelines;
 

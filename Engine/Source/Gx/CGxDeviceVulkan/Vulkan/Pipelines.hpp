@@ -88,6 +88,8 @@ namespace gxvk::vk::pipelines
         Water         = 7,   // SXC: our water (SXC/Water)
         Wmo           = 8,   // SXC: our WMO shader (kb: our-shaders)
         WmoWindow     = 9,   // SXC: the liquid windows (10, 14), reading the water's scene copy (Vulkan/WmoWindows)
+        WmoGlass      = 10,  // SXC: the liquid windows' glass depth (WmoWindow.frag's GLASS build; Vulkan/WmoWindows)
+        WmoGlassFar   = 11,  // SXC: ... the next window the view enters after leaving the first (GLASS and FAR)
         Count
     };
 

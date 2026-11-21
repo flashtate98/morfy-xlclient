@@ -90,6 +90,10 @@ namespace SXC::Water {
         float rippleDistance = 45.0f;   // yd from the camera they show
         uint32_t rippleStamps = 0;
         const float (*rippleStamp)[4] = nullptr;
+        // The water and the liquid windows (SXC/Water/Portals.h): (1 inside a dry hull with liquid windows, 0, bit 0 an
+        // Underwater Map + bit 1 the handling on, 0: the device's) and the hull's box (world to a unit cube, rows).
+        float portalInfo[4] = {};
+        float hullBox[3][4] = {};
     };
 
     // The device's copy of the scene behind the water and its waves, once per frame (later calls the same

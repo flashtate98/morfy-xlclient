@@ -191,6 +191,23 @@ CGxTex* MapObjCata::WindowBump() {
     return s_bump ? TextureGetGxTex(s_bump, 0, nullptr) : nullptr;
 }
 
+bool MapObjCata::HasLiquidWindows(const CMapObj* mapObj) {
+    if (!mapObj || !mapObj->m_materialList) {
+        return false;
+    }
+
+    for (int32_t i = 0; i < mapObj->m_materialsCount; i++) {
+        const SMOMaterial& material = mapObj->m_materialList[i];
+        const uint32_t ours = OurShaderId(material, material.m_shader);
+
+        if (ours == 10 || ours == 14) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool MapObjCata::Drawn(uint32_t shader) {
     return shader >= 7 && shader < 14 && kCataShaders[shader].textures && CMapObj::s_unifiedShaders[shader];
 }

@@ -97,6 +97,8 @@ OUTPUTS = [
         ("Wmo.frag", "kWmoFragGround", ["GROUND=1"], "vulkan1.2"),
         ("Wmo.vert", "kWmoVertWindow", ["WINDOW=1"]),   # the liquid windows (10, 14), replayed late (Vulkan/WmoWindows)
         ("WmoWindow.frag", "kWmoWindowFrag"),
+        ("WmoWindow.frag", "kWmoGlassFrag", ["GLASS=1"]),   # the glass's depth: where the view enters and leaves a window (Vulkan/WmoWindows)
+        ("WmoWindow.frag", "kWmoGlassFarFrag", ["GLASS=1", "FAR=1"]),   # ... and the next window it enters after (reads the first two)
     ]),
 ]
 

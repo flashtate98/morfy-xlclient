@@ -57,13 +57,14 @@ namespace SXC::Wmo {
 
     // The liquid windows, 10 and 14 (Cataclysm's portal effects FFXSubmarineWindow / FFXWaterWindow; kb: our-shaders):
     // the device records their draws and replays them after the water's scene copy (Vulkan/WmoWindows).
-    // WindowParams: the push block's first column for WmoWindow.frag (1 the water variant: Throne of the Tides, map
-    // 643, as Cataclysm picks it for 10; 0 the submarine's; then the time: (ms mod 100000) x 1e-5; then 1 when the client
-    // has Cataclysm's bump texture, MapObjCata::WindowBump, else the shader makes its own ripples).
+    // WindowParams: the push block's first column for WmoWindow.frag: 1 the water variant (Map.dbc's Underwater Map, as
+    // Cataclysm picks 10 in Throne of the Tides), 0 the submarine's; the time: (ms mod 100000) x 1e-5; 1 when the client
+    // has Cataclysm's bump texture (MapObjCata::WindowBump, else the shader makes its own ripples); 1 to fill the thick
+    // glass's rim (Vulkan/WmoWindows' glass pass).
     void WindowParams(float out[4]);
     void SetWindowBump(bool have);
-    // Which faces of the windows are culled (Wmo/WindowCull): 0 none (Cataclysm's portal effects), 1 as the WMO's own
-    // batches (back faces), 2 the other side. The draw's own cull state for 1; the device maps 2 to the opposite.
+    // Which faces of the windows are drawn (Wmo/WindowCull), as the device's cull state: 0 both (Cataclysm's portal
+    // effects; their materials are two-sided), 1 the faces toward the camera, 2 those away from it.
     int WindowCull();
     // The device's window pass and whether the frame has windows to draw (registered by the Vulkan device).
     using WindowPassFn = bool (*)();

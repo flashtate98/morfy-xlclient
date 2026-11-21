@@ -251,7 +251,8 @@ namespace gxvk::vk::pipelines
             samplerMask = terrain::SamplerMask(draw.terrainFragment);  // SXC: what the module declares
             cubeMask    = (draw.terrainFragment & terrain::kFragmentCube) ? 1u : 0u;
         }
-        else if (draw.fragment == FragmentProgram::Wmo || draw.fragment == FragmentProgram::WmoWindow)
+        else if (draw.fragment == FragmentProgram::Wmo || draw.fragment == FragmentProgram::WmoWindow || draw.fragment == FragmentProgram::WmoGlass
+                 || draw.fragment == FragmentProgram::WmoGlassFar)
             samplerMask = wmo::SamplerMask(draw.wmoOptions);  // SXC: what our WMO pixel module declares
         else if (draw.fragment == FragmentProgram::FixedFunction || draw.fragment == FragmentProgram::FixedFunctionTranslated
                  || draw.fragment == FragmentProgram::Decal)
@@ -266,7 +267,8 @@ namespace gxvk::vk::pipelines
                          || draw.fragment == FragmentProgram::Wmo;   // SXC: our WMO shader takes our lights
         // Our water (SXC/Water): the scene behind it in set 2, the lights' set 3.
         // SXC: the liquid windows read it too (Vulkan/WmoWindows).
-        const bool water = draw.fragment == FragmentProgram::Water || draw.fragment == FragmentProgram::WmoWindow;
+        const bool water = draw.fragment == FragmentProgram::Water || draw.fragment == FragmentProgram::WmoWindow || draw.fragment == FragmentProgram::WmoGlass
+                           || draw.fragment == FragmentProgram::WmoGlassFar;
         // SXC: our WMO shader: its extra vertex data in set 2 (Vulkan/WmoExtra), the lights' set 3.
         const bool wmo = draw.fragment == FragmentProgram::Wmo;
         if (!LayoutFor(samplerMask, cover ? kExtraCover : (water ? kExtraWater : (wmo ? kExtraWmo : (lit ? kExtraLights : kExtraNone))), layoutIndex))

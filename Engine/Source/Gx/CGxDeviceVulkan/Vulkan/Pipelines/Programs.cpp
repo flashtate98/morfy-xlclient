@@ -131,7 +131,9 @@ namespace gxvk::vk::pipelines::detail
             return false;
         // The liquid windows (10, 14), replayed after the water's scene copy (Vulkan/WmoWindows).
         if (!CreateModule(kWmoVertWindow, sizeof kWmoVertWindow, s.vert[static_cast<uint32_t>(VertexProgram::WmoWindow)], "Wmo.vert (window)")
-            || !CreateModule(kWmoWindowFrag, sizeof kWmoWindowFrag, s.frag[static_cast<uint32_t>(FragmentProgram::WmoWindow)], "WmoWindow.frag"))
+            || !CreateModule(kWmoWindowFrag, sizeof kWmoWindowFrag, s.frag[static_cast<uint32_t>(FragmentProgram::WmoWindow)], "WmoWindow.frag")
+            || !CreateModule(kWmoGlassFrag, sizeof kWmoGlassFrag, s.frag[static_cast<uint32_t>(FragmentProgram::WmoGlass)], "WmoWindow.frag (glass)")
+            || !CreateModule(kWmoGlassFarFrag, sizeof kWmoGlassFarFrag, s.frag[static_cast<uint32_t>(FragmentProgram::WmoGlassFar)], "WmoWindow.frag (far glass)"))
             return false;
         // The bindless set (SPIR-V 1.5) only where the device is 1.2 with non-uniform indexing.
         const bool bindless = (context::Caps().enabled & gxvk::vk::kCapSampledArrayNonUniform) != 0;

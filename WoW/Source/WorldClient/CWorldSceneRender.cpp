@@ -30,6 +30,7 @@
 #include "Engine/Source/Tempest/C44Matrix.h"
 #include "SXC/Profiler/Profiler.h"  // SXC: the frame profiler
 #include "SXC/View/View.h"  // SXC: a second view of the world
+#include "SXC/Water/Portals.h"  // SXC: the liquid windows' hull
 #include "WarcraftXL/Profile.h"
 
 // VERIFY: 78b69e1a manual
@@ -107,6 +108,7 @@ void CWorldScene::Render(const C3Vector& cameraPos, float time) {
 
     CWorldOcclusion::ClearVolumes();
     CWorldScene::AddWorldOccluders();
+    SXC::Water::Portals::Begin();  // SXC: the liquid windows' hull, worked out again this frame
 
     if (CWorldScene::s_viewerMapObjDef) {
         CWorldScene::s_cullPassStamp++;

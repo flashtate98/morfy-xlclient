@@ -63,6 +63,8 @@
 #include "Engine/Source/Gx/CGxMatrixStack.h"
 #include "SXC/Lights/Lights.h"  // SXC: indoor / outdoor surfaces for our lights
 #include "SXC/Wmo/Wmo.h"        // SXC: our WMO shader's seam
+#include "SXC/Log.h"            // SXC: the liquid windows' bump
+#include "Engine/Source/BlizzardCore/SFile2-Core.h"
 #include <mutex>
 #include <unordered_map>
 
@@ -163,7 +165,30 @@ uint32_t MapObjCata::OurShaderId(const SMOMaterial& material, uint32_t shader) {
     // Only the ids past Cataclysm's (CreateMaterial's "we don't have it yet" fallbacks): a lower id drawn as
     // another lost a texture its shader samples and stays as drawn.
     const ShaderNote note = Note(material);
-    return note.known && note.retail >= 15 && SXC::Wmo::Covers(note.retail) ? note.retail : shader;
+    // And the liquid windows (10, 14): drawn by CreateMaterial's fallback on the translated path, by our shader
+    // as Cataclysm's portal effects (the device records them for its window pass, Vulkan/WmoWindows).
+    const bool window = note.retail == 10 || note.retail == 14;
+    return note.known && (note.retail >= 15 || window) && SXC::Wmo::Covers(note.retail) ? note.retail : shader;
+}
+
+CGxTex* MapObjCata::WindowBump() {
+    static CTexture* s_bump = nullptr;
+    static bool s_tried = false;
+
+    if (!s_tried) {
+        s_tried = true;
+        CGxTexFlags flags;
+        flags.m_filter = GxTex_Linear;
+        flags.m_wrapU = 1;
+        flags.m_wrapV = 1;
+        CStatus status;
+        const char* path = "XTextures\\FX\\blobbybump.blp";
+        s_bump = SFile::FileExists(path) ? TextureCreate(path, flags, &status, 0) : nullptr;
+        SXC::Log("WMO liquid windows: %s %s", path, s_bump ? "loaded" : "not in the client (the windows make their own ripples)");
+        SXC::Wmo::SetWindowBump(s_bump != nullptr);
+    }
+
+    return s_bump ? TextureGetGxTex(s_bump, 0, nullptr) : nullptr;
 }
 
 bool MapObjCata::Drawn(uint32_t shader) {
@@ -1223,7 +1248,15 @@ void CMapObj::UnifiedRender(CMapObjGroup* group, uint32_t index) {
             draw.m_count = batch.m_indexCount;
             draw.m_minIndex = batch.m_vertexStart;
             draw.m_maxIndex = batch.m_vertexEnd;
-            SXC::Wmo::BeginDraw(MapObjCata::OurShaderId(material, shader), material.m_blendMode, group, MapObjCata::LayerMask(material));   // SXC: our WMO shader may draw it (kb: our-shaders)
+            {
+                const uint32_t ours = MapObjCata::OurShaderId(material, shader);
+
+                if (ours == 10 || ours == 14) {
+                    g_theGxDevicePtr->RsSet(GxRs_Texture1, MapObjCata::WindowBump());   // SXC: the liquid windows' bump
+                }
+
+                SXC::Wmo::BeginDraw(ours, material.m_blendMode, group, MapObjCata::LayerMask(material));
+            }   // SXC: our WMO shader may draw it (kb: our-shaders)
             g_theGxDevicePtr->Draw(&draw, 1);
             SXC::Wmo::EndDraw();
             continue;
@@ -1253,7 +1286,15 @@ void CMapObj::UnifiedRender(CMapObjGroup* group, uint32_t index) {
             draw.m_count = batch.m_indexCount;
             draw.m_minIndex = batch.m_vertexStart;
             draw.m_maxIndex = batch.m_vertexEnd;
-            SXC::Wmo::BeginDraw(MapObjCata::OurShaderId(material, shader), material.m_blendMode, group, MapObjCata::LayerMask(material));
+            {
+                const uint32_t ours = MapObjCata::OurShaderId(material, shader);
+
+                if (ours == 10 || ours == 14) {
+                    g_theGxDevicePtr->RsSet(GxRs_Texture1, MapObjCata::WindowBump());   // SXC: the liquid windows' bump
+                }
+
+                SXC::Wmo::BeginDraw(ours, material.m_blendMode, group, MapObjCata::LayerMask(material));
+            }
             g_theGxDevicePtr->Draw(&draw, 1);
             SXC::Wmo::EndDraw();
 
@@ -1279,7 +1320,15 @@ void CMapObj::UnifiedRender(CMapObjGroup* group, uint32_t index) {
             draw2.m_count = batch.m_indexCount;
             draw2.m_minIndex = batch.m_vertexStart;
             draw2.m_maxIndex = batch.m_vertexEnd;
-            SXC::Wmo::BeginDraw(MapObjCata::OurShaderId(material, shader), material.m_blendMode, group, MapObjCata::LayerMask(material));
+            {
+                const uint32_t ours = MapObjCata::OurShaderId(material, shader);
+
+                if (ours == 10 || ours == 14) {
+                    g_theGxDevicePtr->RsSet(GxRs_Texture1, MapObjCata::WindowBump());   // SXC: the liquid windows' bump
+                }
+
+                SXC::Wmo::BeginDraw(ours, material.m_blendMode, group, MapObjCata::LayerMask(material));
+            }
             g_theGxDevicePtr->Draw(&draw2, 1);
             SXC::Wmo::EndDraw();
             continue;

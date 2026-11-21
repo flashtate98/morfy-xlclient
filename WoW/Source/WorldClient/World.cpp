@@ -102,6 +102,7 @@
 #include "WoW/Source/Game/GameClient/ProjectTex.h"
 #include "WarcraftXL/Seams.h"
 #include "SXC/Grass/Grass.h"  // SXC: the instanced grass
+#include "SXC/Ui/SpawnTool.h"  // SXC: the Spawn panel's WMOs, released on unload
 #include "SXC/Water/Medium.h"  // SXC: the underwater medium
 #include "SXC/Profiler/Profiler.h"  // SXC: the frame profiler
 #include "SXC/View/View.h"  // SXC: the mirror's frustum, culled for too
@@ -1488,6 +1489,7 @@ void CWorldScene::ClearObjectFadeoutList() {
 // OFFSET: 0x00783180
 void World::UnloadMap() {
     CWorldScene::ClearObjectFadeoutList();
+    SXC::SpawnTool::ReleaseAll();  // SXC: the Spawn panel's WMOs, before the map objects go
 
     if (CMap::bActive) {
         CMap::Unload();
@@ -1618,6 +1620,7 @@ void CWorld::Update(C3Vector* camPos, C3Vector* camTarget, C3Vector* position) {
 // OFFSET: 0x007837F0
 void CWorld::Destroy() {
     CWorldScene::ClearObjectFadeoutList();
+    SXC::SpawnTool::ReleaseAll();  // SXC: the Spawn panel's WMOs, before the map objects go
     s_fadeoutDataPool.Clear();
     CWorldParam::Destroy();
     CMap::Destroy();

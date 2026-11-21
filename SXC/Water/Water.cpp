@@ -347,6 +347,17 @@ namespace SXC::Water {
         s_capture(waves, nullptr);
     }
 
+    bool FreshScene(const C3Vector& cameraPos) {
+        if (!Active() || !s_capture || !Shaders()) {
+            return false;
+        }
+
+        SXC::Water::Waves waves;
+        FillWaves(waves, cameraPos);
+        waves.fresh = true;
+        return s_capture(waves, nullptr);
+    }
+
     bool DrawOurs(Liquid::CInstance* instance, const C3Vector& cameraPos, Reason& why);
 
     bool Draw(Liquid::CInstance* instance, const C3Vector& cameraPos) {

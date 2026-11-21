@@ -95,6 +95,8 @@ OUTPUTS = [
         ("Wmo.vert", "kWmoVert"),
         ("Wmo.frag", "kWmoFrag"),
         ("Wmo.frag", "kWmoFragGround", ["GROUND=1"], "vulkan1.2"),
+        ("Wmo.vert", "kWmoVertWindow", ["WINDOW=1"]),   # the liquid windows (10, 14), replayed late (Vulkan/WmoWindows)
+        ("WmoWindow.frag", "kWmoWindowFrag"),
     ]),
 ]
 

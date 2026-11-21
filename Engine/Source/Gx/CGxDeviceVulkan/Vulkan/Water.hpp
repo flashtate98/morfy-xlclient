@@ -141,6 +141,7 @@ namespace gxvk::vk::water
         float      rippleStrength = 1.0f;  ///< x the field's slopes on the water
         float      rippleDistance = 45.0f; ///< yd from the camera the ripples show (fading over the last 30%)
         bool       prepareOnly = false;   ///< the frame's water work without the scene copy (no water drawn yet)
+        bool       fresh = false;         ///< copy again even if the frame has its copy (the liquid windows: after all water)
     };
 
     /// The copy, once per frame (later calls the same frame answer as the first). False: nothing to copy

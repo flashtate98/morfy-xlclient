@@ -72,6 +72,7 @@ namespace gxvk::vk::pipelines
         Decal         = 5,   // SXC: projected textures on the raised covers (step 5e)
         Water         = 6,   // SXC: our water (SXC/Water)
         Wmo           = 7,   // SXC: our WMO shader (kb: our-shaders)
+        WmoWindow     = 8,   // SXC: the liquid windows (10, 14): Wmo.vert's WINDOW build (Vulkan/WmoWindows)
         Count
     };
 
@@ -86,6 +87,7 @@ namespace gxvk::vk::pipelines
         Decal         = 6,   // SXC: projected textures on the raised covers (step 5e)
         Water         = 7,   // SXC: our water (SXC/Water)
         Wmo           = 8,   // SXC: our WMO shader (kb: our-shaders)
+        WmoWindow     = 9,   // SXC: the liquid windows (10, 14), reading the water's scene copy (Vulkan/WmoWindows)
         Count
     };
 

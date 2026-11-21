@@ -1076,7 +1076,9 @@ namespace gxvk::vk::water
             s.prepared = true;
         }
 
-        if (in.prepareOnly || s.lastOk || s.attempts >= kAttempts) return s.lastOk;
+        // A fresh copy (the liquid windows, after the frame's water: the surface seen through them) past the frame's first;
+        // the water's draws read the first before it (the barriers below order their reads before the new writes).
+        if (in.prepareOnly || (s.lastOk && !in.fresh) || s.attempts >= kAttempts) return s.lastOk;
         ++s.attempts;
 
         frame::EffectTarget t;

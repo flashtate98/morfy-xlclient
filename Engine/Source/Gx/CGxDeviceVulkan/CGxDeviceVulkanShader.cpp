@@ -572,6 +572,8 @@ uint32_t CGxDeviceVulkan::IShaderPrograms(pipelines::Draw& draw) {
                 draw.xform[2] = static_cast<float>(SXC::Wmo::DrawingLayers());   // which layers and heights it has
             } else if (wmoShader == 16) {
                 SXC::Wmo::TerrainBlendParams(draw.xform + 8);   // the terrain blend's settings (third and fourth columns)
+            } else if (wmoShader == 10 || wmoShader == 14) {
+                SXC::Wmo::WindowParams(draw.xform);   // the liquid windows (WmoWindow.frag): which of Cataclysm's two, the time
             }
             const uint32_t used = s_vertexRowsWritten < 256 ? s_vertexRowsWritten : 256;
             draw.vertexRowsUsed = used < draw.vertexRows ? used : draw.vertexRows;

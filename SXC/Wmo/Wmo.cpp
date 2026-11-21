@@ -1,7 +1,14 @@
 #include "SXC/Wmo/Wmo.h"
 
+#include <chrono>
 #include <unordered_map>
+#include "SXC/Api/sxc_world.h"
 #include "SXC/Settings/Settings.h"
+#include "SXC/Water/Water.h"
+
+namespace SXC::WorldApi {
+    const sxc_world_api* Api();
+}
 
 namespace {
     bool s_drawing = false;
@@ -11,12 +18,16 @@ namespace {
     uint32_t s_layers = 0;
     std::unordered_map<const void*, SXC::Wmo::GroupExtra> s_extra;   // main thread
     uint64_t s_serial = 0;
+    SXC::Wmo::WindowPassFn s_windowPass = nullptr;
+    SXC::Wmo::WindowPassFn s_windowsPending = nullptr;
+    bool s_windowBump = false;
 
     SXC::Settings::Bool& Setting() {
         static SXC::Settings::Bool s_setting("Wmo", "OurShader", true, "Our WMO shader (Vulkan)",
             "Draw WMOs with our own shader instead of the translated stock and Cataclysm ones (kb: our-shaders): retail's "
             "maths per shader id, the sun shadow on all of them, our reconstructions of 22 and 23, 16's terrain blend. On by "
-            "default since 2026-11-20 (Seyri). The liquid windows (10, 14), 17 and the LOD groups (21) stay translated.");
+            "default since 2026-11-20 (Seyri). The liquid windows (10, 14) as Cataclysm's portal effects, after the scene. 17 and the "
+            "LOD groups (21) stay translated.");
         return s_setting;
     }
 
@@ -76,6 +87,14 @@ namespace {
             "surface above). 3 yd is about 2.7 m, room for a character."};
     };
 
+    SXC::Settings::Int& WindowCullSetting() {
+        static SXC::Settings::Int s_cull("Wmo", "WindowCull", 0, 0, 2, "WMOs: liquid windows' culling",
+            "Which faces of the liquid windows (shaders 10, 14: the submarines, the Uldum dam) are drawn: 0 both, as Cataclysm's "
+            "portal effects (FFX::SetupGx turns the culling off); 1 the front faces only, as the WMO's own batches; 2 the back "
+            "faces only. For comparing in game (Seyri, 2026-11-21: thick windows show their frame's back sides with 0).");
+        return s_cull;
+    }
+
     TerrainBlendSettings& TerrainBlend() {
         static TerrainBlendSettings s_blend;
         return s_blend;
@@ -111,7 +130,8 @@ namespace SXC::Wmo {
     }
 
     bool Covers(uint32_t shader) {
-        // The liquid windows (10, 14) aren't ported yet. Past Cataclysm's: 15 and 19 (two UV sets, two
+        // The liquid windows (10, 14): recorded by the device and drawn after the water's scene copy (Vulkan/
+        // WmoWindows, WmoWindow.frag; DrawWindows). Past Cataclysm's: 15 and 19 (two UV sets, two
         // textures, as their fallback 6 loads them), 18 and 20 (and a third texture through the third UV set:
         // CreateMaterial loads it, Vulkan/WmoExtra carries the set); 23 wants its extra textures, 22 a
         // tangent-space view, 16 the terrain under it; 21 is the LOD groups'. 22 and 23 (our reconstructions):
@@ -119,7 +139,7 @@ namespace SXC::Wmo {
         // the pixel's derivatives, 23 the fourth UV set and MOC2 from Vulkan/WmoExtra. 16: retail's effect is
         // Diffuse's (mapobj.wfx), its terrain blend came from the ADT's baked meshes; ours draws it as 0 until
         // our own blend with the terrain under it.
-        return (shader <= 13 && shader != 10) || (shader >= 15 && shader <= 20 && shader != 17) || shader == 22 || shader == 23;
+        return shader <= 16 || (shader >= 18 && shader <= 20) || shader == 22 || shader == 23;
     }
 
     void ParallaxParams(float out[16]) {
@@ -144,6 +164,41 @@ namespace SXC::Wmo {
         out[5] = t.above.Get();
         out[6] = t.ceiling.Get();
         out[7] = 0.0f;
+    }
+
+    void WindowParams(float out[4]) {
+        const sxc_world_api* api = SXC::WorldApi::Api();
+        sxc_world_snapshot s{};
+        s.struct_size = sizeof(s);
+        api->snapshot(&s);
+        // Cataclysm's clock for the bump: (ms mod 100000) x 1e-5, wrapping every 100 s (FFX::s_curTimeMs).
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        out[0] = s.map_id == 643 ? 1.0f : 0.0f;   // CMapObj::RenderBatches: 10 in Throne of the Tides is the water window
+        out[1] = static_cast<float>(ms % 100000) * 0.00001f;
+        out[2] = s_windowBump ? 1.0f : 0.0f;
+        out[3] = 0.0f;
+    }
+
+    int WindowCull() {
+        return WindowCullSetting().Get();
+    }
+
+    void SetWindowBump(bool have) {
+        s_windowBump = have;
+    }
+
+    void SetWindowPass(WindowPassFn pending, WindowPassFn pass) {
+        s_windowsPending = pending;
+        s_windowPass = pass;
+    }
+
+    void DrawWindows(const C3Vector& cameraPos) {
+        if (!s_windowPass || !s_windowsPending || !s_windowsPending()) {
+            return;
+        }
+
+        SXC::Water::FreshScene(cameraPos);   // the scene behind them with the frame's water in it
+        s_windowPass();
     }
 
     void SetGroupExtra(const void* group, uint32_t vertices, const float* uv3, uint32_t uv3Count, const float* uv4, uint32_t uv4Count,

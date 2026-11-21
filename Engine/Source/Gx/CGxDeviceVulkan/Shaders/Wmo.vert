@@ -47,9 +47,17 @@ layout(std140, set = 1, binding = 0) uniform Regs {
 // The group's vertex data past 3.3.5's formats (Vulkan/WmoExtra): two vec4 per vertex, the third UV set (xy)
 // and Dragonflight's MOC2 (z, as uint bits), then the fourth UV set (xy); where the group's starts in
 // pc.xform[0].x, whether it has any in .y.
+// The liquid windows' build (WINDOW: 10 and 14, replayed late with the water's scene copy as set 2, Vulkan/
+// WmoWindows) reads none.
+#if WINDOW
+vec4 Extra(uint i) { return vec4(0.0); }
+#else
 layout(std430, set = 2, binding = 0) readonly buffer WmoExtra {
     vec4 extra[];
 };
+
+vec4 Extra(uint i) { return extra[i]; }
+#endif
 
 #include "Push.glsl"
 
@@ -117,16 +125,16 @@ void main()
     {
         // Comp plus the third UV set as it is (retail's MapObjDiffuse_CompAlpha: out_tc2 = in_tc2).
         outTex1 = uv1;
-        outTex2 = hasExtra ? extra[extraAt].xy : vec2(0.0);
+        outTex2 = hasExtra ? Extra(extraAt).xy : vec2(0.0);
     }
     else if (kShader == 23)
     {
         // Our reconstruction of Dragonflight's 23 (wow.export's MapObjDFShader): four layers on the four UV
         // sets, weighted by MOC2.
         outTex1 = uv1;
-        outTex2 = hasExtra ? extra[extraAt].xy : vec2(0.0);
-        outTex3 = hasExtra ? extra[extraAt + 1u].xy : vec2(0.0);
-        outWeights = hasExtra ? unpackUnorm4x8(floatBitsToUint(extra[extraAt].z)) : vec4(0.0);
+        outTex2 = hasExtra ? Extra(extraAt).xy : vec2(0.0);
+        outTex3 = hasExtra ? Extra(extraAt + 1u).xy : vec2(0.0);
+        outWeights = hasExtra ? unpackUnorm4x8(floatBitsToUint(Extra(extraAt).z)) : vec4(0.0);
     }
     else if (kShader == 11 || kShader == 12 || kShader == 22)
     {

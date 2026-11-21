@@ -249,6 +249,7 @@ namespace
             // SXC: our WMO shader (Shaders/Wmo.vert) reads position0, normal0, color0, color1, texcoord0 and
             // texcoord1; a group without vertex colours or a second UV set reads white and zero.
             case VertexProgram::Wmo:
+            case VertexProgram::WmoWindow:   // the liquid windows: the same inputs
                 if (!(k.attribMask & (1u << kAttribNormal)))
                 {
                     why = "the WMO vertex has no normal";
@@ -388,6 +389,13 @@ namespace
             return false;
         }
         if (v == VertexProgram::Wmo) return true;
+        // SXC: and the liquid windows' (Vulkan/WmoWindows).
+        if ((v == VertexProgram::WmoWindow) != (f == FragmentProgram::WmoWindow))
+        {
+            why = "the liquid windows' shader is paired with another program";
+            return false;
+        }
+        if (v == VertexProgram::WmoWindow) return true;
 
         uint32_t outputs = 0xFFFFFFFFu;
         if (v == VertexProgram::Translated)

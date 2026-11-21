@@ -315,6 +315,8 @@ inline CTexture** SMOMaterial::Textures() {
 // SXC: Cataclysm's unified WMO shaders (7-13) in unified WMOs. Their textures, UV sets and vertex colours as
 // Cataclysm counts them (s_shaderInfo there); the third texture (TwoLayerEnvMetal, MaskedEnvMetal,
 // EnvMetalEmissive), for which the material's run-time data has no room, is kept beside it.
+class CGxTex;   // SXC: MapObjCata::WindowBump
+
 namespace MapObjCata {
     // Whether a unified material's shader is drawn by Cataclysm's effect (7-13, deployed).
     bool Drawn(uint32_t shader);
@@ -350,6 +352,9 @@ namespace MapObjCata {
     // The id a batch announces to our WMO shader (SXC::Wmo): the file's own where our shader draws it
     // natively although CreateMaterial gave it a fallback for the translated path (15, 19), else `shader`.
     uint32_t OurShaderId(const SMOMaterial& material, uint32_t shader);
+    // The liquid windows' bump (XTextures\FX\blobbybump.blp, Cataclysm's FFX::PassWaterWindow), loaded on first use;
+    // null where the client hasn't the file (WmoWindow.frag then makes its own ripples).
+    CGxTex* WindowBump();
 }
 
 struct SMOPortal {

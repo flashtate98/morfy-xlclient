@@ -10,6 +10,7 @@
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame.hpp"
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines.hpp"
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/View.hpp"  // SXC: a second view's copies
+#include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/WmoWindows.hpp"  // SXC: the liquid windows, drawn late
 #include "Engine/Source/Gx/CGxBuf.h"
 #include "Engine/Source/Gx/CGxPool.h"
 #include "Engine/Source/Gx/CGxTex.h"
@@ -212,6 +213,24 @@ void CGxDeviceVulkan::Draw(CGxBatch* batch, int32_t count) {
         if (gxvk::vk::view::Recording() && !colourTarget && !this->m_textureTarget[GxBuffers_Depth].m_texture) {
             gxvk::vk::view::Copy(underlay, reinterpret_cast<const float*>(&this->m_projNative));
         }
+    }
+
+    // SXC: the liquid windows (WMO shaders 10, 14): kept for the window pass after the water's scene copy, as
+    // Cataclysm draws them after the scene (Vulkan/WmoWindows); the screen's only.
+    const uint32_t wmoId = pipelines::wmo::Shader(d.wmoOptions);
+
+    if (d.fragment == pipelines::FragmentProgram::Wmo && (wmoId == 10 || wmoId == 14) && !colourTarget && !this->m_textureTarget[GxBuffers_Depth].m_texture) {
+        gxvk::vk::wmowindows::Record(d, frame::Serial());
+
+        for (uint32_t stream = 0; stream < d.streamCount; stream++) {
+            this->INoteBufDrawn(streamBufs[stream]);
+        }
+
+        if (indexBuf) {
+            this->INoteBufDrawn(indexBuf);
+        }
+
+        return;
     }
 
     if (!pipelines::Record(cmd, frame::RenderPass(), frame::PassGeneration(), frame::Serial(), frame::Slot(), d)) {

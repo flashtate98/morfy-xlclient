@@ -110,7 +110,7 @@ namespace {
         }
 
         if (g_map != s.map_id) {
-            g_spawned.clear();   // the old map's are gone with it
+            SXC::SpawnTool::ReleaseAll();   // (World::UnloadMap released them already)
             g_map = s.map_id;
         }
 
@@ -134,17 +134,20 @@ namespace {
 }
 
 namespace SXC::SpawnTool {
+    void ReleaseAll() {
+        for (Spawned& sp : g_spawned) {
+            CWorld::ObjectDestroy(sp.object);
+        }
+
+        g_spawned.clear();
+    }
+
     void DrawPanel(void* user) {
         const sxc_world_api* api = SXC::WorldApi::Api();
         sxc_world_snapshot s{};
         s.struct_size = sizeof(s);
         api->snapshot(&s);
 
-        // Another map (or none): the client let go of its map objects; ours are gone with them.
-        if (!g_spawned.empty() && (!s.in_world || s.map_id != g_map)) {
-            g_spawned.clear();
-            g_status = "map changed: the spawned WMOs went with it";
-        }
 
         ImGui::TextWrapped("A WMO at your feet, facing where you face, until you remove it (or change maps). Path as in "
             "the archives (world\\wmo\\...\\name.wmo, the root) or a FileDataID.");
@@ -172,11 +175,7 @@ namespace SXC::SpawnTool {
         ImGui::BeginDisabled(g_spawned.empty());
 
         if (ImGui::Button("Remove all")) {
-            for (Spawned& sp : g_spawned) {
-                CWorld::ObjectDestroy(sp.object);
-            }
-
-            g_spawned.clear();
+            ReleaseAll();
             g_status = "removed";
         }
 

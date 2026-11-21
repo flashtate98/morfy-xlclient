@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <vector>
 
+class C3Vector;
+
 // Our WMO shader (kb: our-shaders): the seam between the map object code and the Vulkan device. CMapObj::
 // UnifiedRender announces the batch it draws (its material's shader id); the device draws it with our own
 // WMO program pair (Shaders/Wmo.vert, Wmo.frag) instead of the translated records when the setting is on
@@ -52,4 +54,23 @@ namespace SXC::Wmo {
     // Wmo.frag - the debug view, read inverted, on, the strength; the nearness blend on, its fade above, its ceiling
     // (Wmo/TerrainBlend*).
     void TerrainBlendParams(float out[8]);
+
+    // The liquid windows, 10 and 14 (Cataclysm's portal effects FFXSubmarineWindow / FFXWaterWindow; kb: our-shaders):
+    // the device records their draws and replays them after the water's scene copy (Vulkan/WmoWindows).
+    // WindowParams: the push block's first column for WmoWindow.frag (1 the water variant: Throne of the Tides, map
+    // 643, as Cataclysm picks it for 10; 0 the submarine's; then the time: (ms mod 100000) x 1e-5; then 1 when the client
+    // has Cataclysm's bump texture, MapObjCata::WindowBump, else the shader makes its own ripples).
+    void WindowParams(float out[4]);
+    void SetWindowBump(bool have);
+    // Which faces of the windows are culled (Wmo/WindowCull): 0 none (Cataclysm's portal effects), 1 as the WMO's own
+    // batches (back faces), 2 the other side. The draw's own cull state for 1; the device maps 2 to the opposite.
+    int WindowCull();
+    // The device's window pass and whether the frame has windows to draw (registered by the Vulkan device).
+    using WindowPassFn = bool (*)();
+    void SetWindowPass(WindowPassFn pending, WindowPassFn pass);
+    // After all of the world's liquids (CWorldFrame, after CWorldScene::RenderLiquidPass), where the frame has windows:
+    // asks for a fresh scene copy (the water's surface in it, seen through them), then draws them. Not before the transparent liquids:
+    // a copy taken first leaves their draws without the near mesh (it's drawn by the draw that makes the copy: a hole
+    // round the player, Seyri 2026-11-21). `cameraPos`: the world camera, as the water takes it.
+    void DrawWindows(const C3Vector& cameraPos);
 }

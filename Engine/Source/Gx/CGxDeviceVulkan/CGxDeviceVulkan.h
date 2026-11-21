@@ -188,6 +188,7 @@ class CGxDeviceVulkan : public CGxDevice {
     // SXC: the instanced grass (SXC/Grass -> Vulkan/Grass): a texture's runs with the client's grass state.
     static bool SxcGrassDraw(CGxTex* texture, const SXC::Grass::Run* runs, uint32_t count);
     static bool SxcWaterCapture(const SXC::Water::Waves& waves, bool* first);  // SXC: our water: the scene behind it and the waves, once per frame
+    static bool SxcWmoWindows();  // SXC: the liquid windows (10, 14), drawn after the water's scene copy
     // SXC: the underwater medium (SXC/Water/Medium.h -> Vulkan/Medium) with this device's view of the draws.
     static bool SxcMediumRender(const SXC::Water::MediumFrame& in);
 };

@@ -129,6 +129,10 @@ namespace gxvk::vk::pipelines::detail
             || !(ground ? CreateModule(kWmoFragGround, sizeof kWmoFragGround, s.frag[static_cast<uint32_t>(FragmentProgram::Wmo)], "Wmo.frag (ground)")
                         : CreateModule(kWmoFrag, sizeof kWmoFrag, s.frag[static_cast<uint32_t>(FragmentProgram::Wmo)], "Wmo.frag")))
             return false;
+        // The liquid windows (10, 14), replayed after the water's scene copy (Vulkan/WmoWindows).
+        if (!CreateModule(kWmoVertWindow, sizeof kWmoVertWindow, s.vert[static_cast<uint32_t>(VertexProgram::WmoWindow)], "Wmo.vert (window)")
+            || !CreateModule(kWmoWindowFrag, sizeof kWmoWindowFrag, s.frag[static_cast<uint32_t>(FragmentProgram::WmoWindow)], "WmoWindow.frag"))
+            return false;
         // The bindless set (SPIR-V 1.5) only where the device is 1.2 with non-uniform indexing.
         const bool bindless = (context::Caps().enabled & gxvk::vk::kCapSampledArrayNonUniform) != 0;
         for (uint32_t b = 0; b < (bindless ? 2u : 1u); ++b)
@@ -172,7 +176,7 @@ namespace gxvk::vk::pipelines::detail
 
     const VkSpecializationInfo* VertexSpecialization(const Key& k, TerrainSpecialization& storage)
     {
-        if (k.vertex == static_cast<uint32_t>(VertexProgram::Wmo)) return WmoSpecialization(k, storage);
+        if (k.vertex == static_cast<uint32_t>(VertexProgram::Wmo) || k.vertex == static_cast<uint32_t>(VertexProgram::WmoWindow)) return WmoSpecialization(k, storage);
         if (k.vertex != static_cast<uint32_t>(VertexProgram::Terrain)) return nullptr;
         const uint32_t o = k.terrainVertex;
         const uint32_t values[8] = {

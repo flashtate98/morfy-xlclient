@@ -5,6 +5,7 @@
 #include "SXC/Api/sxc_world.h"
 #include "SXC/Settings/Settings.h"
 #include "SXC/Water/Water.h"
+#include "WoW/Source/DB/DBClient/DBClient.h"
 
 namespace SXC::WorldApi {
     const sxc_world_api* Api();
@@ -173,7 +174,10 @@ namespace SXC::Wmo {
         api->snapshot(&s);
         // Cataclysm's clock for the bump: (ms mod 100000) x 1e-5, wrapping every 100 s (FFX::s_curTimeMs).
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        out[0] = s.map_id == 643 ? 1.0f : 0.0f;   // CMapObj::RenderBatches: 10 in Throne of the Tides is the water window
+        // Cataclysm draws 10 as the water window on map 643 only (hardcoded, as its exterior-underwater rule); retail
+        // marks that map as Map.dbc's Underwater Map (Flags 0x4000), and so do we.
+        const MapRec* map = s.in_world ? g_mapDB.GetRecord(s.map_id) : nullptr;
+        out[0] = map && (map->m_flags & 0x4000) ? 1.0f : 0.0f;
         out[1] = static_cast<float>(ms % 100000) * 0.00001f;
         out[2] = s_windowBump ? 1.0f : 0.0f;
         out[3] = 0.0f;

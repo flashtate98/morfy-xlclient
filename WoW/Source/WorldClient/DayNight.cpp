@@ -2195,14 +2195,17 @@ void DayNight::UpdateFog() {
     {
         static CMapObjDef* s_lastFogDef = nullptr;
         static float s_lastFogEnd = -1.0f;
-        CMapObjDef* def = inside ? mapObjDef : nullptr;
+        // Without a counting group (all of the camera's groups exterior, as at Orgrimmar's gates) the query leaves
+        // mapObjDef unset; the WMO is still the viewer's (the query returns 1 only with one and its owner).
+        CMapObjDef* def = inside ? (found ? mapObjDef : CWorldScene::s_viewerMapObjDef) : nullptr;
         const float fogEnd = inside ? fog.m_fog.m_end : -1.0f;
 
         if (def != s_lastFogDef || fogEnd != s_lastFogEnd) {
             if (inside) {
-                SXC::Log("Fog: the camera is in a WMO's fog: %s (end %.1f yd, start %.2f of it, radii %.1f / %.1f yd, flags 0x%x)%s",
-                    def && def->m_owner ? def->m_owner->m_wmoName : "?", fog.m_fog.m_end, fog.m_fog.m_startScalar,
-                    fog.m_smallerRadius, fog.m_largerRadius, fog.m_flags, s_wmoFog.Get() ? "" : "; ignored (Settings, Fog)");
+                SXC::Log("Fog: the camera is in a WMO's fog: %s%s (end %.1f yd, start %.2f of it, radii %.1f / %.1f yd, flags 0x%x)%s",
+                    def && def->m_owner ? def->m_owner->m_wmoName : "?", found ? "" : ", exterior groups only",
+                    fog.m_fog.m_end, fog.m_fog.m_startScalar, fog.m_smallerRadius, fog.m_largerRadius, fog.m_flags,
+                    s_wmoFog.Get() ? "" : "; ignored (Settings, Fog)");
             } else if (s_lastFogDef || s_lastFogEnd >= 0.0f) {
                 SXC::Log("Fog: the camera left the WMO's fog");
             }

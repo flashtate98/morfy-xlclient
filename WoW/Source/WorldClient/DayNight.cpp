@@ -2756,7 +2756,7 @@ void DayNight::SetColors() {
         const float colour[3] = { aside.m_skyColors[5].r / 255.0f, aside.m_skyColors[5].g / 255.0f, aside.m_skyColors[5].b / 255.0f };
         // Its end clamped to the far clip, as UpdateFog clamps the frame's.
         const float end = info.m_farClip > 1.0f && info.m_farClip < aside.m_fogEnd ? info.m_farClip : aside.m_fogEnd;
-        SXC::Water::SetStockUnderwaterFog(colour, end);
+        SXC::Water::SetStockUnderwaterFog(colour, end, aside.m_fogStartMul);
         liquidStatus = 0;
         liquid = nullptr;
         liquidLight = false;

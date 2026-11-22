@@ -47,8 +47,8 @@ namespace
         float origin[4];
         float move[4];
         float moveLook[4];
-        float glowUp[4];       ///< SXC: the glow by direction (looking up, looking down); the glow when not given
-        float glowDown[4];
+        float glowDepth[4];    ///< SXC: the glow by depth: the still surface, the deepest sample, the samples (0 off), the lowest share
+        float glowByDepth[24][4];
     };
 
     struct Slot
@@ -528,17 +528,22 @@ namespace gxvk::vk::medium
             p.glow[k] = f.glow[k];
         }
         p.glow[3] = f.desaturate > 0.0f ? f.desaturate : 0.0f;
-        const bool byDirection = f.glowUp[0] + f.glowUp[1] + f.glowUp[2] + f.glowDown[0] + f.glowDown[1] + f.glowDown[2] > 0.0f;
-        for (int k = 0; k < 3; ++k)
+        std::memcpy(p.glowDepth, f.glowDepth, sizeof p.glowDepth);
+        for (int i = 0; i < 24; ++i)
         {
-            p.glowUp[k]   = byDirection ? f.glowUp[k] : f.glow[k];
-            p.glowDown[k] = byDirection ? f.glowDown[k] : f.glow[k];
+            p.glowByDepth[i][0] = f.glowByDepth[i][0];
+            p.glowByDepth[i][1] = f.glowByDepth[i][1];
+            p.glowByDepth[i][2] = f.glowByDepth[i][2];
+            p.glowByDepth[i][3] = 0.0f;
         }
         p.misc[0] = static_cast<float>(f.debug);
-        p.misc[1] = f.fade > 0.0f ? f.fade : 0.0f;
+        p.misc[1] = f.fadeStart;
+        p.misc[2] = f.farClip > 1.0f ? f.farClip : 1000.0f;
+        p.misc[3] = f.fadeEnd > 0.0f ? f.fadeEnd : 0.0f;
         std::memcpy(p.line, f.line, sizeof p.line);
         p.lens[0] = f.lens[0];
         p.lens[1] = f.lens[1];
+        p.lens[2] = f.fadeCurve > 1.0f ? f.fadeCurve : 1.0f;   // SXC: the fade's curve
         std::memcpy(slot.params.block.mapped, &p, sizeof p);
         memory::FlushHost(slot.params.block);
 

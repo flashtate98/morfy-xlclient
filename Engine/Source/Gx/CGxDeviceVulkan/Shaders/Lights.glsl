@@ -392,7 +392,8 @@ layout(std140, set = 3, binding = 4) uniform LightShore {
     vec4 wave;
     vec4 camera;
     // The light per surface (SXC/Water/Medium.h's MediumLightTable): (1 on, the deepest depth (yd), the samples, 0)
-    // and the light at depths spaced as (i / (n - 1))^2 of the deepest (rgb).
+    // and the light at depths spaced as (i / (n - 1))^2 of the deepest (rgb); w of the first two: 1 and the surface of
+    // the water the camera is under (world z), for surfaces past the shore field.
     vec4 depthInfo;
     vec4 depthLight[24];
 } lightShore;
@@ -410,35 +411,11 @@ float LightsCaustics(vec3 world, float pixel)
 // The light per surface (kb: underwater, Next 4 step 2): how much of the stock light (the sun and the ambient, as
 // the air's light set gives them) reaches a world point under the terrain water's surface, by its depth there (the
 // shore field's surface, as the caustics read it): the medium's curve where the player is (LightFromAbove x the
-// light's tint, no lower than DarkFloor). 1 above the water, outside the field, for indoor WMO surfaces (they keep
+// light's tint, no lower than DarkFloor). Past the field, the depth below the surface of the water the camera is
+// under (one sea, one level), blended in at the field's edge. 1 above the water, for indoor WMO surfaces (they keep
 // the air's light: a dry hull, a cave), and while it's off (the frame lit the stock way).
-vec3 LightsUnderwater(vec3 world)
+vec3 LightsAtDepth(float depth)
 {
-    if (lightShore.depthInfo.x < 0.5 || lightShore.grid.z < 0.5 || lightShore.grid.w <= 0.0 || lightSurface.x > 1.5)
-    {
-        return vec3(1.0);
-    }
-
-    CausticInput c = CausticInput(lightShore.grid, lightShore.caustic, lightShore.sun, lightShore.wave, lightShore.camera);
-    vec2 g = CausticCell(c, world.xy);
-    vec2 inside = g - c.grid.xy;
-    vec2 edge = min(inside, vec2(256.0) - inside);
-    float weight = clamp((min(edge.x, edge.y) - 2.0) / 14.0, 0.0, 1.0);   // fading out at the field's edge
-
-    if (weight <= 0.0 || textureLod(lightShoreField, g / 256.0, 0.0).x < -1.0)
-    {
-        return vec3(1.0);   // outside the field, or not under water
-    }
-
-    vec4 cell = texelFetch(lightShoreCells, ivec2(floor(g)) & 255, 0);
-
-    if (cell.z < 0.5 || fract(cell.z) > 0.1)
-    {
-        return vec3(1.0);   // no water, or lava and slime
-    }
-
-    float depth = cell.x - world.z;
-
     if (depth <= 0.0)
     {
         return vec3(1.0);
@@ -449,7 +426,43 @@ vec3 LightsUnderwater(vec3 world)
     int i = int(floor(u));
     int j = min(i + 1, int(last));
     vec3 light = mix(lightShore.depthLight[i].rgb, lightShore.depthLight[j].rgb, u - float(i));
-    return mix(vec3(1.0), light, weight * smoothstep(0.0, 0.5, depth));
+    return mix(vec3(1.0), light, smoothstep(0.0, 0.5, depth));
+}
+
+vec3 LightsUnderwater(vec3 world)
+{
+    if (lightShore.depthInfo.x < 0.5 || lightSurface.x > 1.5)
+    {
+        return vec3(1.0);
+    }
+
+    vec3 far = lightShore.depthLight[0].w > 0.5 ? LightsAtDepth(lightShore.depthLight[1].w - world.z) : vec3(1.0);
+
+    if (lightShore.grid.z < 0.5 || lightShore.grid.w <= 0.0)
+    {
+        return far;
+    }
+
+    CausticInput c = CausticInput(lightShore.grid, lightShore.caustic, lightShore.sun, lightShore.wave, lightShore.camera);
+    vec2 g = CausticCell(c, world.xy);
+    vec2 inside = g - c.grid.xy;
+    vec2 edge = min(inside, vec2(256.0) - inside);
+    float weight = clamp((min(edge.x, edge.y) - 2.0) / 14.0, 0.0, 1.0);   // the field fading out at its edge
+
+    if (weight <= 0.0)
+    {
+        return far;
+    }
+
+    vec3 near = vec3(1.0);   // not under water, no water, lava and slime
+    vec4 cell = texelFetch(lightShoreCells, ivec2(floor(g)) & 255, 0);
+
+    if (textureLod(lightShoreField, g / 256.0, 0.0).x >= -1.0 && cell.z >= 0.5 && fract(cell.z) <= 0.1)
+    {
+        near = LightsAtDepth(cell.x - world.z);
+    }
+
+    return mix(far, near, weight);
 }
 
 #ifndef LIGHTS_COMPUTE // the fog's light volume (FogLights.comp): no screen-space derivatives in compute

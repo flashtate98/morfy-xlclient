@@ -73,7 +73,8 @@ namespace SXC::Water {
                                                      "sub-areas), an ADT's name (\"Kalimdor_23_30\"). Any case.");
             s.Float("Depth").Group("Place").Default(0).Range(0, 3000).Tooltip("yd below the water's surface this row describes.");
             s.Float("Visibility").Group("Distance").Default(0).Range(0, 2000)
-                .Tooltip("yd until things vanish into the water's glow (95%); also how far the world draws under water. 0: the stock "
+                .Tooltip("yd where things are all the water's glow (no further than the far clip); they fade in linearly from the "
+                         "light's fog start (its share of the end, Light.dbc's bands), as the stock fog does. 0: the stock "
                          "underwater fog's end.");
             s.Float("RedLoss").Group("Distance").Default(15).Range(0, 2000).Tooltip("yd until red is halved (0 never): far things turn green, then blue.");
             s.Float("GreenLoss").Group("Distance").Default(45).Range(0, 2000).Tooltip("yd until green is halved (0 never).");
@@ -130,7 +131,15 @@ namespace SXC::Water {
         // The underwater LightParams' fog, blended aside while the frame keeps the air's light set (SetStockUnderwaterFog).
         float s_asideColour[3] = { 0.1f, 0.3f, 0.4f };
         float s_asideEnd = 0.0f;
+        float s_asideStartMul = 0.0f;
         bool s_aside = false;
+
+        SXC::Settings::Float& FadeCurve() {
+            static SXC::Settings::Float s_setting("Liquid", "MediumFadeCurve", 1.0f, 1.0f, 4.0f, "Underwater fade later",
+                                                  "The medium's fade into the glow from the fog's start to its end: 1 a straight line, as "
+                                                  "the stock fog; more keeps things clear longer and fades them toward the end.");
+            return s_setting;
+        }
 
         SXC::Settings::Float& MinGlow() {
             static SXC::Settings::Float s_setting("Liquid", "MinUnderwaterGlow", 0.0f, 0.0f, 1.0f, "Minimum underwater glow",
@@ -189,6 +198,7 @@ namespace SXC::Water {
         float s_wet = 0.0f;
         float s_stock[3] = { 0.1f, 0.3f, 0.4f };
         float s_stockEnd = 0.0f;
+        float s_stockStartMul = 0.0f;   // its start as a share of the end
         std::chrono::steady_clock::time_point s_lastFrame;
 
         // The panel: a depth to preview instead of the camera's, the debug view.
@@ -387,7 +397,7 @@ namespace SXC::Water {
 
         // The light from above at a depth (the curve in s_keys): LightFromAbove x its tint (by depth: what's left of
         // each channel on the way down, the brightest kept), no lower than the dark floor. The light per surface's
-        // table and the glow by direction.
+        // table and the glow by depth.
         void LightAtDepth(float depth, float out[3]) {
             const MediumLook k = At(s_keys, depth, 100.0f);
             float tint[3] = { k.lightColour[0], k.lightColour[1], k.lightColour[2] };
@@ -410,12 +420,12 @@ namespace SXC::Water {
             }
         }
 
-        SXC::Settings::Bool& GlowByDirection() {
-            static SXC::Settings::Bool s_setting("Liquid", "GlowByDirection", true, "Underwater glow by direction",
-                                                 "With the light per surface: what far things under water fade into follows the view's "
-                                                 "direction, the water of the depths it heads for (brighter toward the surface, darker toward "
-                                                 "the deep, a fixed dome around you), not one colour every way: a deep hole past the draw "
-                                                 "distance reads as deep water, not as sky.");
+        SXC::Settings::Bool& GlowByDepth() {
+            static SXC::Settings::Bool s_setting("Liquid", "GlowByDepth", true, "Underwater glow by depth",
+                                                 "With the light per surface: what far things under water fade into is the water's glow at "
+                                                 "the depth the view ends at (the floor's own depth, or where the far clip cuts the view), "
+                                                 "not the glow at the camera's: the deep floor fades into dark water, a deep hole reads as "
+                                                 "deep water, not as sky.");
             return s_setting;
         }
 
@@ -464,12 +474,13 @@ namespace SXC::Water {
         return LightBySurfaceSetting().Get() && s_render && MediumOn().Get() && SXC::Water::Active();
     }
 
-    void SetStockUnderwaterFog(const float colour[3], float end) {
+    void SetStockUnderwaterFog(const float colour[3], float end, float startMul) {
         for (int c = 0; c < 3; c++) {
             s_asideColour[c] = colour[c];
         }
 
         s_asideEnd = end;
+        s_asideStartMul = startMul;
         s_aside = true;
     }
 
@@ -483,18 +494,27 @@ namespace SXC::Water {
         // The curve of the water the camera is in (MediumLighting keeps it), else the one the player is in or near.
         uint32_t cameraType = 0;
         float cameraDepth = 0.0f;
-        UpdateKeys(CameraInOurWater(cameraType, cameraDepth) ? cameraType : liquidType);
-        constexpr float kDeepest = 2000.0f;
+        const bool cameraUnder = CameraInOurWater(cameraType, cameraDepth);
+        UpdateKeys(cameraUnder ? cameraType : liquidType);
 
         for (uint32_t i = 0; i < kLightDepths; i++) {
             const float t = static_cast<float>(i) / static_cast<float>(kLightDepths - 1);
             // As MediumLighting lit the frame at the camera's depth.
-            LightAtDepth(kDeepest * t * t, table[i]);
+            LightAtDepth(kLightDeepest * t * t, table[i]);
             table[i][3] = 0.0f;
         }
 
+        // Past the shore field: the surface of the water the camera is under (world z; one sea, one level), in the
+        // first two samples' w (1 on, the height).
+        const CGWorldFrame* frame = CGWorldFrame::s_currentWorldFrame;
+
+        if (cameraUnder && frame && frame->m_camera) {
+            table[0][3] = 1.0f;
+            table[1][3] = frame->m_camera->m_position.z + std::max(cameraDepth, 0.0f);
+        }
+
         info[0] = 1.0f;
-        info[1] = kDeepest;
+        info[1] = kLightDeepest;
         info[2] = static_cast<float>(kLightDepths);
     }
 
@@ -570,11 +590,13 @@ namespace SXC::Water {
             s_stock[1] = s_asideColour[1];
             s_stock[2] = s_asideColour[2];
             s_stockEnd = s_asideEnd;
+            s_stockStartMul = s_asideStartMul;
         } else if (under) {
             s_stock[0] = info.m_fog.m_color.r / 255.0f;
             s_stock[1] = info.m_fog.m_color.g / 255.0f;
             s_stock[2] = info.m_fog.m_color.b / 255.0f;
             s_stockEnd = info.m_fog.m_end;
+            s_stockStartMul = info.m_fog.m_end > 0.0f ? info.m_fog.m_start / info.m_fog.m_end : 0.0f;
         } else if (s_stockEnd <= 0.0f) {
             // Never under yet (straight into the waterline's band): the light data's deep ocean colour, darker.
             const CImVector& deep = info.m_bands.m_waterColors[3];
@@ -608,29 +630,38 @@ namespace SXC::Water {
             s_frame.loss[c] = k.rate[c];
         }
 
-        // The glow by direction (with the light per surface): looking down the view heads for water a visibility
-        // deeper, looking up a visibility shallower; their light against the camera's scales the glow (the tuning
-        // stays the rows': level views keep it).
-        for (int c = 0; c < 3; c++) {
-            s_frame.glowUp[c] = s_frame.glowDown[c] = 0.0f;
-        }
+        // The glow by depth (with the light per surface, under the still surface): the light at each sample depth
+        // against the camera's scales the glow (the tuning stays the rows': a view ending at the camera's depth
+        // keeps it); toward the surface at most twice as bright.
+        s_frame.glowDepth[0] = s_frame.glowDepth[1] = s_frame.glowDepth[2] = s_frame.glowDepth[3] = 0.0f;
+        s_frame.farClip = info.m_farClip;
 
-        if (GlowByDirection().Get() && LightBySurface()) {
-            const float reach = std::max(s_visibility, 30.0f);
-            float here[3], down[3], up[3];
+        if (GlowByDepth().Get() && LightBySurface() && under && haveCamera) {
+            float here[3];
             LightAtDepth(s_depth, here);
-            LightAtDepth(s_depth + reach, down);
-            LightAtDepth(std::max(s_depth - reach, 0.0f), up);
 
-            for (int c = 0; c < 3; c++) {
-                const float base = std::max(here[c], 1e-3f);
-                s_frame.glowDown[c] = s_frame.glow[c] * std::min(down[c] / base, 1.0f);
-                s_frame.glowUp[c] = s_frame.glow[c] * std::min(up[c] / base, 2.0f);
+            for (uint32_t i = 0; i < kLightDepths; i++) {
+                const float t = static_cast<float>(i) / static_cast<float>(kLightDepths - 1);
+                float light[3];
+                LightAtDepth(kLightDeepest * t * t, light);
+
+                for (int c = 0; c < 3; c++) {
+                    s_frame.glowByDepth[i][c] = std::min(light[c] / std::max(here[c], 1e-3f), 2.0f);
+                }
             }
+
+            s_frame.glowDepth[0] = camera.z + s_depth;
+            s_frame.glowDepth[1] = kLightDeepest;
+            s_frame.glowDepth[2] = static_cast<float>(kLightDepths);
+            s_frame.glowDepth[3] = MinGlow().Get();
         }
 
         s_frame.desaturate = k.greyRate > 1e-6f ? 1.0f / k.greyRate : 0.0f;
-        s_frame.fade = 3.0f / s_visibility;   // 95% at the visibility
+        // Stock's fog ramp: linear from its start (the light's start share of the end) to the end, the visibility (a
+        // row's, else stock's end), no further than the far clip, as stock clamps its own: all glow there.
+        s_frame.fadeEnd = info.m_farClip > 1.0f ? std::min(s_visibility, info.m_farClip) : s_visibility;
+        s_frame.fadeStart = std::clamp(s_stockStartMul, -1.0f, 1.0f) * s_frame.fadeEnd;
+        s_frame.fadeCurve = std::clamp(FadeCurve().Get(), 1.0f, 4.0f);
         s_frame.debug = s_debug;
         s_frame.halo = std::max(k.lampHalo, 0.0f) * 0.05f;
         s_frame.haloRange = std::clamp(s_visibility, 24.0f, 128.0f);
@@ -660,8 +691,12 @@ namespace SXC::Water {
 
         // The stock fog out past where the medium has hidden everything (models' and particles' own fog, and
         // how far the world draws).
-        info.m_fog.m_end = std::max(s_visibility * 1.25f, 10.0f);
-        info.m_fog.m_start = info.m_fog.m_end * 0.9f;
+        // Never shorter than stock's (as UpdateFog left it; with the light per surface the air's), and the medium does
+        // the fading: the stock fog only in its last yard. (Its start at 0.9 x the end turned the terrain into the stock
+        // fog's colour within a few yards, a hard line wherever the glow differs; models and WMOs past the end aren't
+        // drawn at all, CWorld::farFog.)
+        info.m_fog.m_end = std::max({ info.m_fog.m_end, s_frame.fadeEnd, 10.0f });
+        info.m_fog.m_start = info.m_fog.m_end - 1.0f;
 
         // The frame keeps the air's light set (the light per surface): its fog the underwater set's colour, as the
         // stock way had it (the draws faded into the air's sky colour: no distance fog to see).
@@ -758,23 +793,39 @@ namespace SXC::Water {
         ImGui::SameLine();
         ImGui::TextDisabled("lens wet %.2f", s_wet);
         {
-            bool byDirection = GlowByDirection().Get();
+            bool byDepth = GlowByDepth().Get();
 
-            if (ImGui::Checkbox("Glow by direction", &byDirection)) {
-                GlowByDirection().Set(byDirection);
+            if (ImGui::Checkbox("Glow by depth", &byDepth)) {
+                GlowByDepth().Set(byDepth);
             }
 
-            ImGui::SetItemTooltip("%s", "What far things fade into follows the view's direction: the water a visibility deeper looking "
-                                        "down, a visibility shallower looking up (needs the light per surface).");
+            ImGui::SetItemTooltip("%s", "What far things fade into is the glow at the depth the view ends at (the floor's, or where the "
+                                        "far clip cuts it), not the camera's; the world under water draws out to the far clip (needs the "
+                                        "light per surface).");
             const MediumFrame& f = s_frame;
-            ImGui::TextDisabled("glow up %.2f %.2f %.2f | level %.2f %.2f %.2f | down %.2f %.2f %.2f%s", f.glowUp[0], f.glowUp[1], f.glowUp[2],
-                                f.glow[0], f.glow[1], f.glow[2], f.glowDown[0], f.glowDown[1], f.glowDown[2],
-                                LightBySurface() ? "" : " (the light per surface is off)");
-            float here[3], down[3];
-            LightAtDepth(s_depth, here);
-            LightAtDepth(s_depth + std::max(s_visibility, 30.0f), down);
-            ImGui::TextDisabled("light here %.2f %.2f %.2f, %.0f yd deeper %.2f %.2f %.2f", here[0], here[1], here[2],
-                                std::max(s_visibility, 30.0f), down[0], down[1], down[2]);
+
+            if (f.glowDepth[2] > 0.5f) {
+                // The glow at a few depths, as the shader scales it.
+                auto at = [&f](float depth, float out[3]) {
+                    const float x = std::sqrt(std::clamp(depth / kLightDeepest, 0.0f, 1.0f)) * static_cast<float>(kLightDepths - 1);
+                    const uint32_t i = std::min(static_cast<uint32_t>(x), kLightDepths - 2);
+                    const float t = x - static_cast<float>(i);
+
+                    for (int c = 0; c < 3; c++) {
+                        const float share = f.glowByDepth[i][c] + (f.glowByDepth[i + 1][c] - f.glowByDepth[i][c]) * t;
+                        out[c] = f.glow[c] * std::max(share, f.glowDepth[3]);
+                    }
+                };
+                float top[3], deeper[3], deep[3];
+                at(0.0f, top);
+                at(s_depth + 500.0f, deeper);
+                at(s_depth + f.farClip, deep);
+                ImGui::TextDisabled("glow at the surface %.2f %.2f %.2f | here %.2f %.2f %.2f | 500 yd deeper %.2f %.2f %.2f | a far clip "
+                                    "(%.0f yd) deeper %.2f %.2f %.2f", top[0], top[1], top[2], f.glow[0], f.glow[1], f.glow[2],
+                                    deeper[0], deeper[1], deeper[2], f.farClip, deep[0], deep[1], deep[2]);
+            } else {
+                ImGui::TextDisabled("glow by depth off now%s", LightBySurface() ? " (not under water)" : " (the light per surface is off)");
+            }
         }
         float minGlow = MinGlow().Get();
 
@@ -783,6 +834,14 @@ namespace SXC::Water {
         }
 
         ImGui::SetItemTooltip("%s", "Accessibility: far things under water fade into at least this much of the water's glow, never into full darkness.");
+        float fadeCurve = FadeCurve().Get();
+
+        if (ImGui::SliderFloat("Underwater fade later", &fadeCurve, 1.0f, 4.0f, "%.2f")) {
+            FadeCurve().Set(fadeCurve);
+        }
+
+        ImGui::SetItemTooltip("%s", "The fade into the glow from the fog's start to its end: 1 a straight line, as the stock fog; more keeps "
+                                    "things clear longer and fades them toward the end.");
         ImGui::Separator();
 
         if (!s_active) {
@@ -791,8 +850,9 @@ namespace SXC::Water {
             ImGui::Text("Depth %.1f yd, curve from %s", s_depth, s_keysFrom.c_str());
             const MediumLook& k = s_now;
             auto yd = [](float rate) { return rate > 1e-6f ? 1.0f / rate : 0.0f; };
-            ImGui::Text("Visibility %.0f yd%s, colour halved at %.0f / %.0f / %.0f yd (r / g / b; 0 never)", s_visibility, k.stockVisibility ? " (stock)" : "",
-                        yd(k.rate[0]), yd(k.rate[1]), yd(k.rate[2]));
+            ImGui::Text("Visibility %.0f yd%s: fades from %.0f to %.0f yd (the light's start x%.2f, the far clip %.0f)", s_visibility,
+                        k.stockVisibility ? " (stock)" : "", s_frame.fadeStart, s_frame.fadeEnd, s_stockStartMul, s_frame.farClip);
+            ImGui::Text("Colour halved at %.0f / %.0f / %.0f yd (r / g / b; 0 never)", yd(k.rate[0]), yd(k.rate[1]), yd(k.rate[2]));
             ImGui::Text("Grey at %.0f yd (0 never), fade into %.2f, light from above %.2f, dark floor %.2f", yd(k.greyRate), k.fadeInto, k.light, k.darkFloor);
             ImGui::Text("Lamps in the water x%.2f, gathered out to %.0f yd", k.lampHalo, s_frame.haloRange);
             ImGui::ColorButton("glow", ImVec4(s_frame.glow[0], s_frame.glow[1], s_frame.glow[2], 1.0f));

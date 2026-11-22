@@ -12,17 +12,25 @@
 #include <cstdint>
 
 namespace SXC::Water {
+    // The light per surface's samples (MediumLightTable) and its deepest depth (yd).
+    constexpr uint32_t kLightDepths = 24;
+    constexpr float kLightDeepest = 2000.0f;
+
     // What the device draws (Vulkan/Medium.hpp's Frame without the view).
     struct MediumFrame {
         float loss[3] = {};       // per yd: log2 of each channel's loss
-        float glow[3] = {};       // what far things fade into (looking level)
-        // ... looking straight up and straight down ([Liquid] GlowByDirection: the glow of the depths the view
-        // heads for, brighter toward the surface, darker toward the deep, by the light per surface's curve); zero:
-        // the glow every way.
-        float glowUp[3] = {};
-        float glowDown[3] = {};
+        float glow[3] = {};       // what far things fade into (at the camera's depth)
+        // The glow by depth ([Liquid] GlowByDepth, with the light per surface): each view fades into the glow of the
+        // depth it ends at, the glow x the light there / the light at the camera (per sample, depths as
+        // MediumLightTable's). `glowDepth`: the still surface (world z), the deepest depth, the samples (0 off), the
+        // lowest share (MinGlow); `farClip`: where a view with nothing drawn ends (yd).
+        float glowByDepth[kLightDepths][3] = {};
+        float glowDepth[4] = {};
+        float farClip = 0.0f;
         float desaturate = 0.0f;  // yd until grey; 0 never
-        float fade = 0.0f;        // per yd
+        float fadeStart = 0.0f;   // yd: things fade into the glow linearly from here (may be negative: some fog at once)
+        float fadeEnd = 0.0f;     // ... to here, all glow (stock's fog ramp); 0 off
+        float fadeCurve = 1.0f;   // the ramp as ramp^curve: 1 stock's line, more fades later ([Liquid] MediumFadeCurve)
         int debug = 0;            // 1 the fade, 2 distance bands, 3 the lamps in the water alone
         float origin[3] = {};     // the camera's world position
         float halo = 0.0f;        // our lamps lighting the water: per yd scattered (0 off)
@@ -57,18 +65,19 @@ namespace SXC::Water {
 
     // The light at depths 0 .. 2000 yd (the medium's curve where the player is: LightFromAbove x the light's tint,
     // no lower than DarkFloor), kLightDepths samples spaced as (i / (n - 1))^2: `info` (1 on, the deepest depth, the
-    // samples, 0) and per sample (r, g, b, 0). FillWaves, for the device (the lights' set 3), with the LiquidType of
-    // the water the player is in or near (its curve; the camera's while it is under).
-    constexpr uint32_t kLightDepths = 24;
+    // samples, 0) and per sample (r, g, b, 0); with the camera under our water, the first two samples' w hold 1 and
+    // the water's surface there (world z), for surfaces past the shore field. FillWaves, for the device (the lights'
+    // set 3), with the LiquidType of the water the player is in or near (its curve; the camera's while it is under).
     void MediumLightTable(uint32_t liquidType, float info[4], float table[kLightDepths][4]);
 
     // DayNight::SetColors, while the frame keeps the air's light set under water: the underwater LightParams' fog
-    // (its colour 0..1, its end), blended aside, for the medium's Stock and Hue colours and its stock visibility.
-    void SetStockUnderwaterFog(const float colour[3], float end);
+    // (its colour 0..1, its end, its start as a share of the end), blended aside, for the medium's Stock and Hue
+    // colours and its fade (stock's start and end).
+    void SetStockUnderwaterFog(const float colour[3], float end, float startMul);
 
     // World's lighting update, after DayNight::UpdateFog: this frame's medium for the camera; the stock fog
-    // pushed out past the medium's visibility (it also sets how far the world draws), the sun and ambient
-    // dimmed and tinted by the light from above.
+    // never shorter than stock's (it also sets how far models and WMOs draw), acting only in its last yard (the medium
+    // fades), the sun and ambient dimmed and tinted by the light from above.
     void MediumLighting();
 
     // CWorldScene::UpdateViewerLiquid: true while the camera is less than the waves' recent reach (and half a

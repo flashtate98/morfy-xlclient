@@ -715,10 +715,14 @@ bool CGxDeviceVulkan::SxcMediumRender(const SXC::Water::MediumFrame& in) {
     std::memcpy(f.viewProj, &viewProj, sizeof f.viewProj);
     std::memcpy(f.loss, in.loss, sizeof f.loss);
     std::memcpy(f.glow, in.glow, sizeof f.glow);
-    std::memcpy(f.glowUp, in.glowUp, sizeof f.glowUp);       // SXC: the glow by direction
-    std::memcpy(f.glowDown, in.glowDown, sizeof f.glowDown);
+    static_assert(sizeof f.glowByDepth == sizeof in.glowByDepth, "the glow by depth's samples");   // SXC: the glow by depth
+    std::memcpy(f.glowByDepth, in.glowByDepth, sizeof f.glowByDepth);
+    std::memcpy(f.glowDepth, in.glowDepth, sizeof f.glowDepth);
+    f.farClip = in.farClip;
     f.desaturate = in.desaturate;
-    f.fade = in.fade;
+    f.fadeStart = in.fadeStart;
+    f.fadeEnd = in.fadeEnd;
+    f.fadeCurve = in.fadeCurve;
     f.debug = in.debug;
     std::memcpy(f.origin, in.origin, sizeof f.origin);
     f.halo = in.halo;

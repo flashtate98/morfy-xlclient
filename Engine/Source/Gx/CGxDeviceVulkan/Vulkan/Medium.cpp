@@ -47,6 +47,8 @@ namespace
         float origin[4];
         float move[4];
         float moveLook[4];
+        float glowUp[4];       ///< SXC: the glow by direction (looking up, looking down); the glow when not given
+        float glowDown[4];
     };
 
     struct Slot
@@ -526,6 +528,12 @@ namespace gxvk::vk::medium
             p.glow[k] = f.glow[k];
         }
         p.glow[3] = f.desaturate > 0.0f ? f.desaturate : 0.0f;
+        const bool byDirection = f.glowUp[0] + f.glowUp[1] + f.glowUp[2] + f.glowDown[0] + f.glowDown[1] + f.glowDown[2] > 0.0f;
+        for (int k = 0; k < 3; ++k)
+        {
+            p.glowUp[k]   = byDirection ? f.glowUp[k] : f.glow[k];
+            p.glowDown[k] = byDirection ? f.glowDown[k] : f.glow[k];
+        }
         p.misc[0] = static_cast<float>(f.debug);
         p.misc[1] = f.fade > 0.0f ? f.fade : 0.0f;
         std::memcpy(p.line, f.line, sizeof p.line);

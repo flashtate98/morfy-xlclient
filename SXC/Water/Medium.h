@@ -15,7 +15,12 @@ namespace SXC::Water {
     // What the device draws (Vulkan/Medium.hpp's Frame without the view).
     struct MediumFrame {
         float loss[3] = {};       // per yd: log2 of each channel's loss
-        float glow[3] = {};       // what far things fade into
+        float glow[3] = {};       // what far things fade into (looking level)
+        // ... looking straight up and straight down ([Liquid] GlowByDirection: the glow of the depths the view
+        // heads for, brighter toward the surface, darker toward the deep, by the light per surface's curve); zero:
+        // the glow every way.
+        float glowUp[3] = {};
+        float glowDown[3] = {};
         float desaturate = 0.0f;  // yd until grey; 0 never
         float fade = 0.0f;        // per yd
         int debug = 0;            // 1 the fade, 2 distance bands, 3 the lamps in the water alone

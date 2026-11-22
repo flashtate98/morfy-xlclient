@@ -385,6 +385,40 @@ namespace SXC::Water {
             return MediumLookOf(keys.back(), stockVisibility);
         }
 
+        // The light from above at a depth (the curve in s_keys): LightFromAbove x its tint (by depth: what's left of
+        // each channel on the way down, the brightest kept), no lower than the dark floor. The light per surface's
+        // table and the glow by direction.
+        void LightAtDepth(float depth, float out[3]) {
+            const MediumLook k = At(s_keys, depth, 100.0f);
+            float tint[3] = { k.lightColour[0], k.lightColour[1], k.lightColour[2] };
+
+            if (k.lightByDepth) {
+                float left[3], most = 0.0f;
+
+                for (int c = 0; c < 3; c++) {
+                    left[c] = std::exp2(-depth * k.rate[c] / std::max(k.lightLossScale, 1.0f));
+                    most = std::max(most, left[c]);
+                }
+
+                for (int c = 0; c < 3; c++) {
+                    tint[c] *= most > 1e-6f ? left[c] / most : 0.0f;
+                }
+            }
+
+            for (int c = 0; c < 3; c++) {
+                out[c] = std::max(std::clamp(k.light, 0.0f, 1.0f) * tint[c], std::clamp(k.darkFloor, 0.0f, 1.0f));
+            }
+        }
+
+        SXC::Settings::Bool& GlowByDirection() {
+            static SXC::Settings::Bool s_setting("Liquid", "GlowByDirection", true, "Underwater glow by direction",
+                                                 "With the light per surface: what far things under water fade into follows the view's "
+                                                 "direction, the water of the depths it heads for (brighter toward the surface, darker toward "
+                                                 "the deep, a fixed dome around you), not one colour every way: a deep hole past the draw "
+                                                 "distance reads as deep water, not as sky.");
+            return s_setting;
+        }
+
         // Is the camera in a water our shader draws, with the medium on?
         bool CameraInOurWater(uint32_t& liquidType, float& depth) {
             depth = 0.0f;
@@ -454,29 +488,8 @@ namespace SXC::Water {
 
         for (uint32_t i = 0; i < kLightDepths; i++) {
             const float t = static_cast<float>(i) / static_cast<float>(kLightDepths - 1);
-            const float depth = kDeepest * t * t;
-            const MediumLook k = At(s_keys, depth, 100.0f);
-            // As MediumLighting lit the frame at the camera's depth: the light from above x its tint (by depth: what's
-            // left of each channel on the way down, the brightest kept), the ambient no lower than the dark floor.
-            float tint[3] = { k.lightColour[0], k.lightColour[1], k.lightColour[2] };
-
-            if (k.lightByDepth) {
-                float left[3], most = 0.0f;
-
-                for (int c = 0; c < 3; c++) {
-                    left[c] = std::exp2(-depth * k.rate[c] / std::max(k.lightLossScale, 1.0f));
-                    most = std::max(most, left[c]);
-                }
-
-                for (int c = 0; c < 3; c++) {
-                    tint[c] *= most > 1e-6f ? left[c] / most : 0.0f;
-                }
-            }
-
-            for (int c = 0; c < 3; c++) {
-                table[i][c] = std::max(std::clamp(k.light, 0.0f, 1.0f) * tint[c], std::clamp(k.darkFloor, 0.0f, 1.0f));
-            }
-
+            // As MediumLighting lit the frame at the camera's depth.
+            LightAtDepth(kDeepest * t * t, table[i]);
             table[i][3] = 0.0f;
         }
 
@@ -595,6 +608,27 @@ namespace SXC::Water {
             s_frame.loss[c] = k.rate[c];
         }
 
+        // The glow by direction (with the light per surface): looking down the view heads for water a visibility
+        // deeper, looking up a visibility shallower; their light against the camera's scales the glow (the tuning
+        // stays the rows': level views keep it).
+        for (int c = 0; c < 3; c++) {
+            s_frame.glowUp[c] = s_frame.glowDown[c] = 0.0f;
+        }
+
+        if (GlowByDirection().Get() && LightBySurface()) {
+            const float reach = std::max(s_visibility, 30.0f);
+            float here[3], down[3], up[3];
+            LightAtDepth(s_depth, here);
+            LightAtDepth(s_depth + reach, down);
+            LightAtDepth(std::max(s_depth - reach, 0.0f), up);
+
+            for (int c = 0; c < 3; c++) {
+                const float base = std::max(here[c], 1e-3f);
+                s_frame.glowDown[c] = s_frame.glow[c] * std::min(down[c] / base, 1.0f);
+                s_frame.glowUp[c] = s_frame.glow[c] * std::min(up[c] / base, 2.0f);
+            }
+        }
+
         s_frame.desaturate = k.greyRate > 1e-6f ? 1.0f / k.greyRate : 0.0f;
         s_frame.fade = 3.0f / s_visibility;   // 95% at the visibility
         s_frame.debug = s_debug;
@@ -628,6 +662,14 @@ namespace SXC::Water {
         // how far the world draws).
         info.m_fog.m_end = std::max(s_visibility * 1.25f, 10.0f);
         info.m_fog.m_start = info.m_fog.m_end * 0.9f;
+
+        // The frame keeps the air's light set (the light per surface): its fog the underwater set's colour, as the
+        // stock way had it (the draws faded into the air's sky colour: no distance fog to see).
+        if (bySurface) {
+            info.m_fog.m_color.r = static_cast<uint8_t>(std::clamp(s_asideColour[0], 0.0f, 1.0f) * 255.0f + 0.5f);
+            info.m_fog.m_color.g = static_cast<uint8_t>(std::clamp(s_asideColour[1], 0.0f, 1.0f) * 255.0f + 0.5f);
+            info.m_fog.m_color.b = static_cast<uint8_t>(std::clamp(s_asideColour[2], 0.0f, 1.0f) * 255.0f + 0.5f);
+        }
 
         // The light per surface takes it (each surface by its own depth, Lights.glsl): the frame's light stays the air's.
         if (bySurface) {
@@ -715,6 +757,25 @@ namespace SXC::Water {
         ImGui::SetItemTooltip("%s", "The camera half in the water (terrain water; needs riding the waves on: it asks the surface at the camera).");
         ImGui::SameLine();
         ImGui::TextDisabled("lens wet %.2f", s_wet);
+        {
+            bool byDirection = GlowByDirection().Get();
+
+            if (ImGui::Checkbox("Glow by direction", &byDirection)) {
+                GlowByDirection().Set(byDirection);
+            }
+
+            ImGui::SetItemTooltip("%s", "What far things fade into follows the view's direction: the water a visibility deeper looking "
+                                        "down, a visibility shallower looking up (needs the light per surface).");
+            const MediumFrame& f = s_frame;
+            ImGui::TextDisabled("glow up %.2f %.2f %.2f | level %.2f %.2f %.2f | down %.2f %.2f %.2f%s", f.glowUp[0], f.glowUp[1], f.glowUp[2],
+                                f.glow[0], f.glow[1], f.glow[2], f.glowDown[0], f.glowDown[1], f.glowDown[2],
+                                LightBySurface() ? "" : " (the light per surface is off)");
+            float here[3], down[3];
+            LightAtDepth(s_depth, here);
+            LightAtDepth(s_depth + std::max(s_visibility, 30.0f), down);
+            ImGui::TextDisabled("light here %.2f %.2f %.2f, %.0f yd deeper %.2f %.2f %.2f", here[0], here[1], here[2],
+                                std::max(s_visibility, 30.0f), down[0], down[1], down[2]);
+        }
         float minGlow = MinGlow().Get();
 
         if (ImGui::SliderFloat("Minimum underwater glow", &minGlow, 0.0f, 1.0f)) {

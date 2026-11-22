@@ -37,6 +37,8 @@ layout(std140, set = 0, binding = 0) uniform MediumParams
     vec4 origin;       // the camera's world position, w 0
     vec4 move;         // x the still surface at the camera (world z), y the water's clock (s), z 1 = its movement readable (WAVES), w 0
     vec4 moveLook;     // the movement row without a look grid (WaterMove.glsl)
+    vec4 glowUp;       // SXC: the glow looking straight up and straight down (the glow by direction: the depths the
+    vec4 glowDown;     // view heads for); the glow itself when off
 } mp;
 
 layout(set = 0, binding = 1) uniform sampler2D targetColour;
@@ -236,8 +238,14 @@ void main()
         colour = mix(colour, vec3(grey), smoothstep(0.0, mp.glow.w, distance));
     }
 
+    // The glow by direction: what this view fades into is the water of the depths it heads for, a fixed dome around
+    // the camera (brighter overhead, darker below), the glow at the camera's depth looking level.
+    vec2 ndcGlow = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    float slope = normalize(Unproject(ndcGlow, 1.0) - Unproject(ndcGlow, 0.0)).z;
+    vec3 glow = slope < 0.0 ? mix(mp.glow.rgb, mp.glowDown.rgb, -slope) : mix(mp.glow.rgb, mp.glowUp.rgb, slope);
+
     float fade = 1.0 - exp(-mp.misc.y * distance);
-    colour = mix(colour, mp.glow.rgb, fade) + LampsInWater(uv, distance);
+    colour = mix(colour, glow, fade) + LampsInWater(uv, distance);
     colour = mix(dry, colour, under);
 
     if (mp.misc.x > 0.5 && mp.misc.x < 1.5)

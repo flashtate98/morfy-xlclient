@@ -15,7 +15,9 @@ namespace gxvk::vk::medium
         float      viewProj[16] = {};  ///< view x the native projection (row vectors), relative to the camera
         VkViewport viewport     = {};  ///< the world's, in pixels of the target, with its depth range
         float      loss[3]      = {};  ///< per yd: log2 of each channel's loss (1 / the yd until halved; 0 none)
-        float      glow[3]      = {};  ///< the water's glow, what far things fade into
+        float      glow[3]      = {};  ///< the water's glow, what far things fade into (looking level)
+        float      glowUp[3]    = {};  ///< SXC: ... looking straight up and straight down (the glow by direction:
+        float      glowDown[3]  = {};  ///<   brighter toward the surface, darker toward the deep); zero: the glow
         float      desaturate   = 0.0f; ///< yd until grey; 0 never
         float      fade         = 0.0f; ///< per yd: things fade into the glow as 1 - exp(-fade x distance)
         int        debug        = 0;    ///< 1 the fade, 2 distance bands

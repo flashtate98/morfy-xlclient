@@ -35,7 +35,8 @@ layout(std140, set = 0, binding = 0) uniform MediumParams
                        // w 1 = the volume filled this frame
     vec4 line;         // the waterline: x the moving surface at the camera relative to it (yd), y z its slopes (dz/dx, dz/dy),
                        // w 1 = on (else every pixel is under)
-    vec4 lens;         // x seconds, y how wet the lens is (1 just surfaced), z the fade's curve (1 stock's line), w 0
+    vec4 lens;         // x seconds, y how wet the lens is (1 just surfaced), z the fade's curve (1 stock's line), w the
+                       // lamps' light dimmed per yd on its way to the camera (exponential)
     vec4 origin;       // the camera's world position, w 0
     vec4 move;         // x the still surface at the camera (world z), y the water's clock (s), z 1 = its movement readable (WAVES), w 0
     vec4 moveLook;     // the movement row without a look grid (WaterMove.glsl)
@@ -102,7 +103,8 @@ vec3 LampsInWater(vec2 uv, float distance)
         float mid = 0.5 * (t + next);
         float slice = log(max(mid, near) / near) / log(reach / near) * float(kLightSlices);
         vec3 light = textureLod(lightVolume, vec3(uv, slice / float(kLightSlices)), 0.0).rgb;
-        vec3 kept = exp2(-mp.loss.rgb * mid) * (1.0 - Fade(mid));
+        // Dimmed exponentially, not by the view's ramp: clear up to its start, the halo's light added up undimmed.
+        vec3 kept = exp2(-mp.loss.rgb * mid) * exp(-mp.lens.w * mid);
         sum += light * kept * (next - t);
         t = next;
     }

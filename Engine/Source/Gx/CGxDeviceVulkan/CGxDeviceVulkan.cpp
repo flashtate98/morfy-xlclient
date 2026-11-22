@@ -728,6 +728,7 @@ bool CGxDeviceVulkan::SxcMediumRender(const SXC::Water::MediumFrame& in) {
     f.halo = in.halo;
     f.haloRange = in.haloRange;
     f.haloGlow = in.haloGlow;
+    f.haloFade = in.haloFade;
     std::memcpy(f.line, in.line, sizeof f.line);
     std::memcpy(f.lens, in.lens, sizeof f.lens);
     f.still = in.still;

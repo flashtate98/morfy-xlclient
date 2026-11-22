@@ -28,6 +28,7 @@ namespace gxvk::vk::medium
         float      halo         = 0.0f; ///< our lamps lighting the water: per yd scattered (0 off)
         float      haloRange    = 96.0f; ///< yd: how far out the lamps' light in the water is gathered
         float      haloGlow     = 0.5f;  ///< forward scattering (Henyey-Greenstein g): brighter looking toward a lamp
+        float      haloFade     = 0.0f;  ///< per yd: the lamps' light dimmed on its way to the camera (exponential)
         float      line[4]      = { 1000.0f, 0.0f, 0.0f, 1.0f }; ///< the waterline: the surface relative to the camera (yd), its slopes, 1 on
         float      lens[2]      = {};    ///< seconds, how wet the lens is (1 just surfaced)
         float      still        = 0.0f;  ///< the still surface at the camera (world z), for the surface's movement

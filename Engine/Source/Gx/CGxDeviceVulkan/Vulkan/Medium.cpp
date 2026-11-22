@@ -544,6 +544,7 @@ namespace gxvk::vk::medium
         p.lens[0] = f.lens[0];
         p.lens[1] = f.lens[1];
         p.lens[2] = f.fadeCurve > 1.0f ? f.fadeCurve : 1.0f;   // SXC: the fade's curve
+        p.lens[3] = f.haloFade > 0.0f ? f.haloFade : 0.0f;     // SXC: the lamps' light's dimming per yd
         std::memcpy(slot.params.block.mapped, &p, sizeof p);
         memory::FlushHost(slot.params.block);
 
@@ -684,7 +685,7 @@ namespace gxvk::vk::medium
         s.lastUsed = t.serial;
         char line[160];
         std::snprintf(line, sizeof line, "drawn: %ux%u target, lamps in the water %s", t.extent.width, t.extent.height,
-                      p.halo[3] > 0.5f ? "in" : (f.halo > 0.0f ? "unavailable (our lights off?)" : "off"));
+                      p.halo[3] > 0.5f ? "on" : (f.halo > 0.0f ? "unavailable (our lights off?)" : "off"));
         SetStatus(drawn ? line : "skipped: the framebuffer could not be made");
         return drawn;
     }

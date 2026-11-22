@@ -39,7 +39,7 @@ namespace SXC::Water {
             bool lightByDepth = false;    // the tint from the channel losses over the depth (x lightColour)
             float lightLossScale = 10.0f; // by depth: the light from above loses its colour this many times slower than the view
             float darkFloor = 0.25f;      // the least of the ambient that is left
-            float lampHalo = 0.03f;       // x our lamps lighting the water around them
+            float lampHalo = 0.1f;        // x our lamps lighting the water around them
         };
 
         // Without rows: the stock fog's reach and colour, the channels lost with distance, the light dimming
@@ -99,9 +99,9 @@ namespace SXC::Water {
             s.Float("DarkFloor").Group("Light").Default(0.25).Range(0, 1).Tooltip("The least of the ambient light that is left, however deep (darker, not black).");
             s.Text("Comment").Tooltip("Free text for the editor; never read.");
             // After the comment: added 2026-11-01, and older files are read by position (they lack these).
-            s.Float("LampHalo").Group("Glow").Default(0.03).Range(0, 1)
+            s.Float("LampHalo").Group("Glow").Default(0.1).Range(0, 1)
                 .Tooltip("Our lamps light the water around them (a halo, brighter looking toward the lamp): x their light scattered "
-                         "by the water (1: 5% per yd; Seyri's 0.03 with today's strong lamps). 0 off.");
+                         "by the water (1: 5% per yd, far too strong with today's lamps; Seyri, 2026-11-22: 0.1). 0 off.");
             return s;
         }
 
@@ -244,13 +244,14 @@ namespace SXC::Water {
                 k.darkFloor = row.Float(floor);
                 k.lightByDepth = row.Int(lightMode) == 1;
                 k.lightLossScale = row.Float(lightScale);
-                k.lampHalo = halo >= 0 ? row.Float(halo) : 0.03f;
+                k.lampHalo = halo >= 0 ? row.Float(halo) : 0.1f;
                 s_rows.push_back(std::move(r));
             }
         }
 
-        // The rows of the most specific Scope that applies here for a LiquidType, by depth; false: none.
-        bool KeysFor(uint32_t liquidType, std::vector<Key>& keys, std::string& from) {
+        // The rows of the most specific Scope that applies at a place (null: where the player is) for a LiquidType, by
+        // depth; false: none.
+        bool KeysFor(uint32_t liquidType, const Place* place, std::vector<Key>& keys, std::string& from) {
             int32_t bestRank = -1;
             const Row* best = nullptr;
 
@@ -259,7 +260,7 @@ namespace SXC::Water {
                     continue;
                 }
 
-                const int32_t rank = ScopeRankHere(r.scope);
+                const int32_t rank = place ? ScopeRankAt(r.scope, *place) : ScopeRankHere(r.scope);
 
                 if (rank > bestRank) {
                     bestRank = rank;
@@ -287,21 +288,123 @@ namespace SXC::Water {
             return true;
         }
 
+        // The blend across borders: the curves of the places around the camera (the samples' places: the camera's and
+        // two rings, half and all of kBlendReach out), each with its share of the samples, eased over half a second.
+        // Crossing from one place's rows into another's, the other's take over over about twice the reach.
+        struct Curve {
+            std::string from;
+            std::vector<Key> keys;
+            float weight = 0.0f;   // its share now
+            float target = 0.0f;   // the samples' share
+        };
+
+        constexpr float kBlendReach = 200.0f;   // yd
+        std::vector<Curve> s_curves;
+        std::chrono::steady_clock::time_point s_curvesEased;
+
+        void ResolveKeys(uint32_t liquidType, const Place* place, std::vector<Key>& keys, std::string& from) {
+            if (!KeysFor(liquidType, place, keys, from) && !(liquidType != 0 && KeysFor(0, place, keys, from))) {
+                keys = DefaultKeys();
+                from = "the defaults (no rows)";
+            }
+        }
+
         void UpdateKeys(uint32_t liquidType) {
             ReadRows();
             const auto now = std::chrono::steady_clock::now();
+            const float dt = std::chrono::duration<float>(now - s_curvesEased).count();
+            s_curvesEased = now;
+            float ease = dt > 0.0f && dt < 1.0f ? 1.0f - std::exp(-dt / 0.5f) : 1.0f;
 
-            if (s_keysType == liquidType && s_keysGeneration == s_generation && now - s_keysChecked < std::chrono::milliseconds(250)) {
-                return;
+            if (s_keysType != liquidType || s_keysGeneration != s_generation || now - s_keysChecked >= std::chrono::milliseconds(250)) {
+                if (s_keysType != liquidType) {
+                    ease = 1.0f;   // another water: at once
+                }
+
+                s_keysChecked = now;
+                s_keysType = liquidType;
+                s_keysGeneration = s_generation;
+
+                // Around the camera (else the player).
+                float x = 0.0f, y = 0.0f;
+                const CGWorldFrame* frame = CGWorldFrame::s_currentWorldFrame;
+                bool there = false;
+
+                if (frame && frame->m_camera) {
+                    x = frame->m_camera->m_position.x;
+                    y = frame->m_camera->m_position.y;
+                    there = true;
+                } else {
+                    there = PlayerPosition(x, y);
+                }
+
+                for (Curve& c : s_curves) {
+                    c.target = 0.0f;
+                }
+
+                uint32_t samples = 0;
+                auto sample = [&](const Place* place) {
+                    std::vector<Key> keys;
+                    std::string from;
+                    ResolveKeys(liquidType, place, keys, from);
+                    auto it = std::find_if(s_curves.begin(), s_curves.end(), [&](const Curve& c) { return c.from == from; });
+
+                    if (it == s_curves.end()) {
+                        s_curves.push_back(Curve{ from, std::move(keys), 0.0f, 1.0f });
+                    } else {
+                        it->keys = std::move(keys);   // the table may have changed
+                        it->target += 1.0f;
+                    }
+
+                    samples++;
+                };
+
+                Place place;
+
+                if (there && PlaceAt(x, y, place)) {
+                    sample(&place);
+
+                    for (int ring = 1; ring <= 2; ring++) {
+                        const float reach = kBlendReach * 0.5f * static_cast<float>(ring);
+
+                        for (int k = 0; k < 8; k++) {
+                            const float angle = (static_cast<float>(k) + (ring == 1 ? 0.5f : 0.0f)) * 0.785398163f;
+
+                            if (PlaceAt(x + reach * std::cos(angle), y + reach * std::sin(angle), place)) {
+                                sample(&place);
+                            }
+                        }
+                    }
+                } else {
+                    sample(nullptr);   // no chunk there: where the player is
+                }
+
+                for (Curve& c : s_curves) {
+                    c.target /= static_cast<float>(samples);
+                }
             }
 
-            s_keysChecked = now;
-            s_keysType = liquidType;
-            s_keysGeneration = s_generation;
+            for (Curve& c : s_curves) {
+                c.weight += (c.target - c.weight) * ease;
+            }
 
-            if (!KeysFor(liquidType, s_keys, s_keysFrom) && !(liquidType != 0 && KeysFor(0, s_keys, s_keysFrom))) {
-                s_keys = DefaultKeys();
-                s_keysFrom = "the defaults (no rows)";
+            s_curves.erase(std::remove_if(s_curves.begin(), s_curves.end(), [](const Curve& c) { return c.target <= 0.0f && c.weight < 0.002f; }),
+                           s_curves.end());
+
+            // The heaviest one for the panel's bands; all of them by share in its label.
+            const Curve* heaviest = nullptr;
+            std::string label;
+
+            for (const Curve& c : s_curves) {
+                heaviest = !heaviest || c.weight > heaviest->weight ? &c : heaviest;
+                char share[32];
+                std::snprintf(share, sizeof share, " %.0f%%", c.weight * 100.0f);
+                label += (label.empty() ? "" : ", ") + c.from + share;
+            }
+
+            if (heaviest) {
+                s_keys = heaviest->keys;
+                s_keysFrom = s_curves.size() > 1 ? label : heaviest->from;
             }
         }
 
@@ -325,7 +428,7 @@ namespace SXC::Water {
             bool lightByDepth = false;
             float lightLossScale = 10.0f;
             float darkFloor = 0.25f;
-            float lampHalo = 0.03f;
+            float lampHalo = 0.1f;
         };
 
         MediumLook s_now;   // this frame's, smoothed (MediumLighting)
@@ -395,11 +498,31 @@ namespace SXC::Water {
             return MediumLookOf(keys.back(), stockVisibility);
         }
 
+        // The look at a depth blended across borders: each curve around the camera by its share (what can't blend, the
+        // modes, the heavier side's).
+        MediumLook LookAt(float depth, float stockVisibility) {
+            MediumLook sum;
+            float total = 0.0f;
+
+            for (const Curve& c : s_curves) {
+                if (c.weight <= 0.0f) {
+                    continue;
+                }
+
+                const MediumLook l = At(c.keys, depth, stockVisibility);
+                const float t = c.weight / (total + c.weight);
+                sum = total > 0.0f ? Blend(sum, l, t, t > 0.5f ? l : sum) : l;
+                total += c.weight;
+            }
+
+            return total > 0.0f ? sum : At(s_keys, depth, stockVisibility);
+        }
+
         // The light from above at a depth (the curve in s_keys): LightFromAbove x its tint (by depth: what's left of
         // each channel on the way down, the brightest kept), no lower than the dark floor. The light per surface's
         // table and the glow by depth.
         void LightAtDepth(float depth, float out[3]) {
-            const MediumLook k = At(s_keys, depth, 100.0f);
+            const MediumLook k = LookAt(depth, 100.0f);
             float tint[3] = { k.lightColour[0], k.lightColour[1], k.lightColour[2] };
 
             if (k.lightByDepth) {
@@ -570,7 +693,7 @@ namespace SXC::Water {
         const bool bySurface = LightBySurface() && s_aside;
         const float underEnd = bySurface ? s_asideEnd : info.m_fog.m_end;
         const float stockEnd = under && underEnd > 1.0f ? underEnd : (s_stockEnd > 1.0f ? s_stockEnd : 100.0f);
-        const MediumLook target = At(s_keys, s_depth, stockEnd);
+        const MediumLook target = LookAt(s_depth, stockEnd);   // blended across borders
 
         // Smoothed, so moving between places (another curve) or diving fast fades over a second or so; the
         // modes switch at once (a smoothing step never reaches halfway); coming into the water takes it all
@@ -666,6 +789,7 @@ namespace SXC::Water {
         s_frame.halo = std::max(k.lampHalo, 0.0f) * 0.05f;
         s_frame.haloRange = std::clamp(s_visibility, 24.0f, 128.0f);
         s_frame.haloGlow = 0.5f;
+        s_frame.haloFade = 3.0f / s_visibility;
 
         // The waterline across the view: the surface relative to the camera, its slopes; out of the band the
         // surface is far below (all dry, the lens wet), or, under water without it, everywhere above.

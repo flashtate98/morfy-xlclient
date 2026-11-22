@@ -6,7 +6,8 @@
 // Per place, depth keyframes in the UnderwaterMedium table (DBFilesClient\UnderwaterMedium.cdbc): rows with
 // a LiquidType (0 every water), a Scope (LiquidSurface's rules: empty everywhere, a map, an area, a tile)
 // and a Depth (yd below the water's surface). The most specific Scope with rows owns the curve; its rows
-// are blended by depth. Without rows, the defaults below (the stock look plus the colour shift).
+// are blended by depth. Without rows, the defaults below (the stock look plus the colour shift). Across borders
+// the curves of the places within 200 yd of the camera blend by their share (17 samples, eased).
 #pragma once
 
 #include <cstdint>
@@ -36,6 +37,8 @@ namespace SXC::Water {
         float halo = 0.0f;        // our lamps lighting the water: per yd scattered (0 off)
         float haloRange = 96.0f;  // yd: how far out their light in the water is gathered
         float haloGlow = 0.5f;    // forward scattering (Henyey-Greenstein g)
+        float haloFade = 0.0f;    // per yd: their light dimmed on its way to the camera (exponential, 95% at the
+                                  // visibility; not the view's ramp, clear up to its start)
         // The waterline: the moving surface relative to the camera (yd; far above: all under, far below: all
         // dry), its slopes dz/dx, dz/dy, 1 = on; the lens: seconds, how wet (1 just surfaced).
         float line[4] = { 1000.0f, 0.0f, 0.0f, 1.0f };

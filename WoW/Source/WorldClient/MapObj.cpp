@@ -69,6 +69,8 @@
 #include <mutex>
 #include <unordered_map>
 #include "SXC/Settings/Settings.h"  // SXC: WMO doodads to the group they stand in
+#include <array>                    // SXC: retail's LOD groups
+#include <chrono>
 
 // STATIC: 0x00AEE008
 uint32_t CMapObj::s_maxLiquidQueryDepth = 2;
@@ -1401,7 +1403,8 @@ void CMapObj::UnifiedRender(CMapObjGroup* group, uint32_t index) {
 // VERIFY: 9c6db61b manual
 // OFFSET: 0x007ABF50
 void CMapObj::RenderGroup(int32_t groupIndex, C44Matrix& matrix, TSExplicitList<CWFrustum, offsetof(CWFrustum, m_link)>* frustumList) {
-    CMapObjGroup* group = this->GetGroup(groupIndex, 0);
+    // SXC: from a distance a retail WMO's lower detail in the group's place (s_sxcLodDistance; the base otherwise)
+    CMapObjGroup* group = this->SxcLodGroup(groupIndex, CMapObj::s_sxcLodDistance);
     DebugLog("%s %s", this->m_wmoName, group->m_groupName);
 
     if (!(group->m_unkLoadedFlag & 0x2)) {
@@ -1438,6 +1441,185 @@ void CMapObj::RenderGroup(int32_t groupIndex, C44Matrix& matrix, TSExplicitList<
     if (CWorld::enables & Enable_Portals) {
         this->RenderPortals(group);
     }
+}
+
+// SXC: retail's LOD groups (MapObj.h, kb: modern-wmos). Not in the original.
+float CMapObj::s_sxcLodDistance = -1.0f;
+
+namespace {
+    constexpr uint32_t kSxcLodLevels = 4;   // lod1 .. lod4 (retail files go up to lod4)
+
+    // Per WMO and group, its lower details (index level - 1): read on first need, null until then; missing ones marked.
+    struct SxcLodSet {
+        std::vector<std::array<CMapObjGroup*, kSxcLodLevels>> groups;
+        std::vector<std::array<bool, kSxcLodLevels>> missing;
+    };
+
+    std::unordered_map<const CMapObj*, SxcLodSet> s_sxcLods;
+
+    // A few reads at a time (synchronous: small files, and a read in flight couldn't be cancelled safely when its
+    // WMO goes).
+    bool SxcLodReadBudget() {
+        static std::chrono::steady_clock::time_point s_window;
+        static uint32_t s_reads = 0;
+        const auto now = std::chrono::steady_clock::now();
+
+        if (now - s_window > std::chrono::milliseconds(15)) {
+            s_window = now;
+            s_reads = 0;
+        }
+
+        return s_reads++ < 4;
+    }
+
+    // A lower detail as the 3.3.5 reader takes it (Retail::PrepareWmoGroup's output): MOGP's first chunks in its order,
+    // every batch's material in the root. A file the preparer couldn't take is served raw, and read by position it
+    // indexes materials past the list (a crash in Kul Tiras, 2026-11-22).
+    bool SxcLodGroupReadable(const uint8_t* data, uint32_t size, uint32_t materials) {
+        if (size < 20 + 0x44 || std::memcmp(data + 12, "PGOM", 4) != 0) {
+            return false;
+        }
+
+        const uint8_t* at = data + 20 + 0x44;
+        const uint8_t* end = data + std::min<size_t>(size, 20 + static_cast<size_t>(*reinterpret_cast<const uint32_t*>(data + 16)));
+        static const char* const kOrder[] = { "YPOM", "IVOM", "TVOM", "RNOM", "VTOM", "ABOM" };
+
+        for (const char* tag : kOrder) {
+            if (at + 8 > end || std::memcmp(at, tag, 4) != 0) {
+                return false;
+            }
+
+            const uint32_t chunk = *reinterpret_cast<const uint32_t*>(at + 4);
+
+            if (chunk > static_cast<size_t>(end - at - 8)) {
+                return false;
+            }
+
+            if (tag == kOrder[5]) {
+                for (uint32_t b = 0; b + 24 <= chunk; b += 24) {
+                    if (at[8 + b + 23] >= materials) {
+                        return false;
+                    }
+                }
+            }
+
+            at += 8 + chunk;
+        }
+
+        return true;
+    }
+}
+
+CMapObjGroup* CMapObj::SxcLodGroup(int32_t groupIndex, float distance) {
+    CMapObjGroup* base = this->GetGroup(groupIndex, 0);
+
+    if (!base || distance < 0.0f || !this->m_header || !(this->m_header->m_flags & 0x10) || groupIndex < 0 || groupIndex >= this->m_groupInfoCount) {
+        return base;
+    }
+
+    const uint32_t level = SXC::Wmo::LodLevel(distance, this->m_header->m_numLod);
+
+    if (!level || level > kSxcLodLevels) {
+        return base;
+    }
+
+    SxcLodSet& set = s_sxcLods[this];
+
+    if (set.groups.size() < static_cast<size_t>(this->m_groupInfoCount)) {
+        set.groups.resize(this->m_groupInfoCount, {});
+        set.missing.resize(this->m_groupInfoCount, {});
+    }
+
+    CMapObjGroup*& slot = set.groups[groupIndex][level - 1];
+
+    if (slot || set.missing[groupIndex][level - 1] || !SxcLodReadBudget()) {
+        return slot ? slot : base;
+    }
+
+    char fileName[256];
+    SStrCopy(fileName, this->m_wmoName, sizeof(fileName));
+    char* ext = strrchr(fileName, '.');
+    SFileImpl* file = nullptr;
+
+    if (!ext || static_cast<size_t>(ext - fileName) + 16 > sizeof(fileName)) {
+        set.missing[groupIndex][level - 1] = true;
+        return base;
+    }
+
+    SStrPrintf(ext, sizeof(fileName) - static_cast<size_t>(ext - fileName), "_%03d_lod%u.wmo", groupIndex, level);
+
+    if (!SFile::FileExists(fileName) || !CMap::SafeOpen(fileName, &file)) {
+        set.missing[groupIndex][level - 1] = true;
+        char key[300];
+        SStrPrintf(key, sizeof key, "wmo-lod-missing %s", this->m_wmoName);
+        SXC::LogOnce(key, "WMO %s: lower detail %s missing (flag 0x10, numLod %u): the full group draws there", this->m_wmoName, fileName,
+                     static_cast<uint32_t>(this->m_header->m_numLod));
+        return base;
+    }
+
+    CMapObjGroup* group = CMap::AllocMapObjGroup();
+
+    if (!group) {
+        SFileCloseFile(file);
+        return base;
+    }
+
+    group->m_fileSize = SFileGetFileSize(file, nullptr);
+    group->m_filePtr = SMemAlloc(group->m_fileSize, __FILE__, __LINE__, 0);
+    group->m_parent = this;
+    CMap::SafeRead(fileName, file, group->m_filePtr, group->m_fileSize);
+    SFileCloseFile(file);
+
+    if (!SxcLodGroupReadable(static_cast<const uint8_t*>(group->m_filePtr), static_cast<uint32_t>(group->m_fileSize),
+                             static_cast<uint32_t>(this->m_materialsCount))) {
+        SMemFree(group->m_filePtr, __FILE__, __LINE__, 0);
+        group->m_filePtr = nullptr;
+        CMap::FreeMapObjGroup(group);
+        set.missing[groupIndex][level - 1] = true;
+        char key[300];
+        SStrPrintf(key, sizeof key, "wmo-lod-unreadable %s", this->m_wmoName);
+        SXC::LogOnce(key, "WMO %s: lower detail %s can't be read (not prepared: see RetailModels.log); the full group draws there",
+                     this->m_wmoName, fileName);
+        return base;
+    }
+
+    group->Create();
+    slot = group;
+
+    char key[300];
+    SStrPrintf(key, sizeof key, "wmo-lod %s", this->m_wmoName);
+    SXC::LogOnce(key, "WMO %s: draws its lower details from a distance (numLod %u; first: group %d at level %u, %.0f yd)", this->m_wmoName,
+                 static_cast<uint32_t>(this->m_header->m_numLod), groupIndex, level, distance);
+    return group;
+}
+
+bool CMapObj::SxcLodHidesDoodads(int32_t groupIndex, float distance) {
+    if (!this->m_isGroupLoaded) {
+        return false;
+    }
+
+    CMapObjGroup* base = this->GetGroup(groupIndex, 0);
+    CMapObjGroup* drawn = this->SxcLodGroup(groupIndex, distance);
+    return base && drawn && drawn != base && drawn->m_doodadRefListCount == 0 && base->m_doodadRefListCount > 0;
+}
+
+void CMapObj::SxcFreeLods() {
+    const auto found = s_sxcLods.find(this);
+
+    if (found == s_sxcLods.end()) {
+        return;
+    }
+
+    for (auto& levels : found->second.groups) {
+        for (CMapObjGroup*& group : levels) {
+            if (group) {
+                CMap::FreeMapObjGroup(group);
+                group = nullptr;
+            }
+        }
+    }
+
+    s_sxcLods.erase(found);
 }
 
 // VERIFY: 73f59e5b manual
@@ -2159,6 +2341,8 @@ void CMapObj::Clear() {
         MapObjCata::ReleaseExtraTextures(this->m_materialList[i]);
         MapObjCata::ClearNote(this->m_materialList[i]);
     }
+
+    this->SxcFreeLods();  // SXC: retail's LOD groups, beside the groups
 
     for (uint32_t i = 0; i < static_cast<uint32_t>(this->m_mapObjGroupCount); i++) {
         CMap::FreeMapObjGroup(this->m_mapObjGroupArray[i]);

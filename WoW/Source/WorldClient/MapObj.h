@@ -196,6 +196,15 @@ class CMapObj : public CMapObjIndex, public TSHashObject<CMapObj, HASHKEY_NONE> 
     CMapObjGroup* GetGroup(int32_t index, int32_t a3);
     int32_t IsGroupLoading(int32_t index);
     void RenderGroup(int32_t groupIndex, C44Matrix& matrix, TSExplicitList<CWFrustum, offsetof(CWFrustum, m_link)>* frustumList);
+    // SXC: retail's LOD groups (kb: modern-wmos): the group drawn for a group at a distance (yd from the camera to the
+    // placed group's box; < 0 the base): its <root>_NNN_lodN.wmo where loaded (read on first need, a few a frame), else
+    // the base. Only drawing switches: collision, portals, liquids stay the base's. RenderGroup draws the level for
+    // s_sxcLodDistance (set around its call).
+    CMapObjGroup* SxcLodGroup(int32_t groupIndex, float distance);
+    // ... whether that level leaves out the group's doodads (a lower detail without a doodad list: a far exterior).
+    bool SxcLodHidesDoodads(int32_t groupIndex, float distance);
+    void SxcFreeLods();
+    static float s_sxcLodDistance;
     void CreateMaterial(uint8_t texture);
     void CreateMaterials();
     bool TestBounds(CAaBox& box);

@@ -3089,6 +3089,15 @@ void CWorldScene::LocateViewer3() {
 
 // VERIFY: a040cfec manual
 // OFFSET: 0x007964A0
+// SXC: the camera's distance to a placed WMO group's box (0 inside), for retail's LOD groups (CMapObj::SxcLodGroup).
+static float SxcDistanceToBox(const CAaBox& box) {
+    const C3Vector& c = CWorldScene::s_activeWorldView;
+    const float dx = std::max({ box.b.x - c.x, 0.0f, c.x - box.t.x });
+    const float dy = std::max({ box.b.y - c.y, 0.0f, c.y - box.t.y });
+    const float dz = std::max({ box.b.z - c.z, 0.0f, c.z - box.t.z });
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
 void CWorldScene::RenderMapObjDefGroups() {
     g_theGxDevicePtr->RsPush();
     CWorldScene::frustumIndex++;
@@ -3128,7 +3137,9 @@ void CWorldScene::RenderMapObjDefGroups() {
             }
 
             s_curGroupIsInterior = interior;
+            CMapObj::s_sxcLodDistance = SxcDistanceToBox(group->m_bbox);  // SXC: retail's LOD groups
             mapObj->RenderGroup(group->m_groupNum, mapObjDef->m_invMat, &group->m_frustumList);
+            CMapObj::s_sxcLodDistance = -1.0f;
         }
 
         CWFrustum* frustum = group->m_frustumList.Head();
@@ -4161,7 +4172,11 @@ void CWorldScene::CullThroughPortal(CRect* rect) {
 
             uint16_t fadeLevel = CWorldView::GetFadeLevelForDistance(group->m_distanceToCamera);
             int32_t interior = group->m_flags & 0x8000;
-            CWorldScene::CullDoodadsInterior(&group->m_doodadDefLinkList, group->m_frustumList.Head(), fadeLevel, interior);
+
+            // SXC: not where a retail lower detail draws without a doodad list
+            if (!def->m_owner->SxcLodHidesDoodads(group->m_groupNum, SxcDistanceToBox(group->m_bbox))) {
+                CWorldScene::CullDoodadsInterior(&group->m_doodadDefLinkList, group->m_frustumList.Head(), fadeLevel, interior);
+            }
             CWorldScene::CullEntitysInterior(&group->m_entityLinkList, group->m_frustumList.Head(), 1, interior);
         }
 
@@ -4184,7 +4199,11 @@ void CWorldScene::CullMapObjDefGroups(CSortEntry* entry, CRect* rect, uint32_t i
 
         if (CWorldScene::frustumStack[CWorldScene::frustumIndex].Cull(group->m_bbox) && !CWorldOcclusion::QueryVolumes(&group->m_sphere) && !CWorldOcclusion::QueryBuffer(&group->m_bbox, 0)) {
             mapObjDef->CullMapObjDefGroupFromExterior(group, rect, 0);
-            CWorldScene::AddDoodadDefs(&group->m_doodadDefLinkList, index);
+
+            // SXC: not where a retail lower detail draws without a doodad list
+            if (!mapObjDef->m_owner->SxcLodHidesDoodads(group->m_groupNum, SxcDistanceToBox(group->m_bbox))) {
+                CWorldScene::AddDoodadDefs(&group->m_doodadDefLinkList, index);
+            }
         }
 
         group = next;
@@ -4204,7 +4223,11 @@ void CWorldScene::CullMapObjDefGroup() {
 
         uint16_t fadeLevel = CWorldView::GetFadeLevelForDistance(group->m_distanceToCamera);
         int32_t interior = group->m_flags & MAPOBJ_FLAG_INT_FOG;
-        CWorldScene::CullDoodadsInterior(&group->m_doodadDefLinkList, group->m_frustumList.Head(), fadeLevel, group->m_flags & MAPOBJ_FLAG_INT_FOG);
+
+        // SXC: not where a retail lower detail draws without a doodad list
+        if (!mapObjDef->m_owner->SxcLodHidesDoodads(group->m_groupNum, SxcDistanceToBox(group->m_bbox))) {
+            CWorldScene::CullDoodadsInterior(&group->m_doodadDefLinkList, group->m_frustumList.Head(), fadeLevel, group->m_flags & MAPOBJ_FLAG_INT_FOG);
+        }
         CWorldScene::CullEntitysInterior(&group->m_entityLinkList, group->m_frustumList.Head(), 0, interior);
     }
 }

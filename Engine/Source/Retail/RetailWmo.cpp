@@ -230,9 +230,17 @@ bool PrepareWmoRoot(const std::vector<uint8_t>& raw, const PathOfFileDataId& pat
     }
 
     if (const Chunk* gfid = Find(chunks, Tag("GFID"))) {
-        // One entry per group, per LOD set after the first; the first set is the groups 3.3.5 draws.
+        // One entry per group, per LOD set after the first; the first set is the groups 3.3.5 draws. The sets: one
+        // without MOHD's flag 0x10 (lod), else numLod (the base counted), 3 where it's 0 (wowdev).
         const size_t groups = mogi->size / 32;
         for (size_t i = 0; i < groups && (i + 1) * 4 <= gfid->size; i++) root.groupFiles.push_back(U32(gfid->data + i * 4));
+        const uint16_t mohdFlags = U16(mohd->data + 0x3C), numLod = U16(mohd->data + 0x3E);
+        const size_t sets = (mohdFlags & 0x10) ? (numLod ? numLod : 3) : 1;
+        for (size_t level = 1; level < sets && (level + 1) * groups * 4 <= gfid->size; level++) {
+            std::vector<uint32_t> ids;
+            for (size_t i = 0; i < groups; i++) ids.push_back(U32(gfid->data + (level * groups + i) * 4));
+            root.lodGroupFiles.push_back(std::move(ids));
+        }
     }
 
     Writer w{root.bytes};
@@ -297,10 +305,9 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
             faces.push_back(material == 0xFFFF ? 0xFF : material > 0xFE ? 0 : uint8_t(material));
         }
         if (clamped) group.notes.push_back(std::to_string(clamped) + " faces with a material past 254 drawn with material 0");
-    } else {
-        // A group without geometry (only portals, MOPL): written with empty geometry chunks.
-        group.notes.push_back("no faces (a group without geometry)");
     }
+    // Neither: a group without geometry (only portals, MOPL: written with empty geometry chunks), or a lower detail
+    // (below, once the indices are read).
 
     // Indices: MOVX (32-bit) where a group has more than 65,536 vertices; 3.3.5 indexes with 16 bits.
     std::vector<uint8_t> indices;
@@ -313,6 +320,25 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
             indices.push_back(uint8_t(index));
             indices.push_back(uint8_t(index >> 8));
         }
+    }
+
+    // A lower detail (<root>_NNN_lodN.wmo) has triangles but no faces (no collision of its own): one face per
+    // triangle, its batch's material, no flags (3.3.5 draws by batch; the faces are for collision and picking).
+    if (faces.empty() && !indices.empty()) {
+        faces.assign(indices.size() / 6 * 2, 0);
+        if (const Chunk* moba = Find(chunks, Tag("MOBA"))) {
+            for (size_t b = 0; b + 24 <= moba->size; b += 24) {
+                const uint8_t* batch = moba->data + b;
+                const uint32_t first = U32(batch + 12) / 3, count = U16(batch + 16) / 3;
+                const uint16_t material = (batch[22] & 0x2) ? U16(batch + 10) : batch[23];
+                for (uint32_t t = first; t < first + count && t * 2 + 1 < faces.size(); t++) {
+                    faces[t * 2 + 1] = material > 0xFE ? 0 : uint8_t(material);
+                }
+            }
+        }
+        group.notes.push_back("no faces (a lower detail): one per triangle, from its batches");
+    } else if (faces.empty()) {
+        group.notes.push_back("no faces (a group without geometry)");
     }
 
     const Chunk* movt = Find(chunks, Tag("MOVT"));

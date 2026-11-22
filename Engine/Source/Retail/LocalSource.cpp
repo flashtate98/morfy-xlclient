@@ -60,7 +60,16 @@ std::string Stem(const std::string& key) {
 }
 
 // A WMO group's conventional name: <root>_NNN.wmo.
+// A retail WMO's lower detail of a group: <root>_NNN_lodN.wmo.
+bool IsWmoLodGroupName(const std::string& key) {
+    if (key.size() < 14 || key.compare(key.size() - 4, 4, ".wmo")) return false;
+    const size_t l = key.size() - 9;   // "_lodN.wmo"
+    return key.compare(l, 4, "_lod") == 0 && std::isdigit(uint8_t(key[l + 4])) && key[l - 4] == '_' && std::isdigit(uint8_t(key[l - 3])) &&
+           std::isdigit(uint8_t(key[l - 2])) && std::isdigit(uint8_t(key[l - 1]));
+}
+
 bool IsWmoGroupName(const std::string& key) {
+    if (IsWmoLodGroupName(key)) return true;
     if (key.size() < 9 || key.compare(key.size() - 4, 4, ".wmo")) return false;
     const size_t u = key.size() - 8;
     return key[u] == '_' && std::isdigit(uint8_t(key[u + 1])) && std::isdigit(uint8_t(key[u + 2])) && std::isdigit(uint8_t(key[u + 3]));
@@ -552,8 +561,9 @@ bool LocalSource::Exists(const char* name, std::string& error) {
         std::lock_guard<std::mutex> lock(m_impl->mutex);
         if (m_impl->preparedSizes.count(key)) return true;
         // A retail root's group always exists: a missing file is served as an empty group (Read), since a
-        // WMO file that fails to open is fatal (CMap::SafeOpen).
-        if (IsWmoGroupName(key) && m_impl->dependencies.count(key)) return true;
+        // WMO file that fails to open is fatal (CMap::SafeOpen). Not a lower detail: the client asks first and
+        // draws the full group where one is missing (CMapObj::SxcLodGroup).
+        if (IsWmoGroupName(key) && !IsWmoLodGroupName(key) && m_impl->dependencies.count(key)) return true;
         if (!m_impl->Resolve(key, ref, error)) return false;
         paths = m_impl->Candidates(ref);
     }
@@ -610,7 +620,7 @@ bool LocalSource::Read(const char* name, std::vector<uint8_t>& bytes, std::strin
     }
     const auto ext = Extension(key);
     if (!s.Fetch(ref, bytes, error)) {
-        if (ext != ".wmo" || !IsWmoGroupName(key)) return false;
+        if (ext != ".wmo" || !IsWmoGroupName(key) || IsWmoLodGroupName(key)) return false;
         Blizzard::Log::Printf(1, kLog, "%s: a group its root lists is missing (%s); drawn empty\n", key.c_str(), error.c_str());
         EmptyWmoGroup(bytes);
         std::lock_guard<std::mutex> lock(s.mutex);
@@ -716,6 +726,17 @@ bool LocalSource::Read(const char* name, std::vector<uint8_t>& bytes, std::strin
                 file.id = root.groupFiles[i];
                 file.path = base + suffix;
                 s.dependencies[base + suffix] = file;
+            }
+            // Its lower details (<root>_NNN_lodN.wmo), by their FileDataIDs too.
+            for (size_t level = 0; level < root.lodGroupFiles.size(); ++level) {
+                for (size_t i = 0; i < root.lodGroupFiles[level].size(); ++i) {
+                    char suffix[24];
+                    std::snprintf(suffix, sizeof(suffix), "_%03u_lod%u.wmo", static_cast<unsigned>(i), static_cast<unsigned>(level + 1));
+                    Reference file;
+                    file.id = root.lodGroupFiles[level][i];
+                    file.path = base + suffix;
+                    s.dependencies[base + suffix] = file;
+                }
             }
             bytes.swap(root.bytes);
         }

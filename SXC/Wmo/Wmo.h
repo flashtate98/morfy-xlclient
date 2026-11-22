@@ -74,4 +74,10 @@ namespace SXC::Wmo {
     // a copy taken first leaves their draws without the near mesh (it's drawn by the draw that makes the copy: a hole
     // round the player, Seyri 2026-11-21). `cameraPos`: the world camera, as the water takes it.
     void DrawWindows(const C3Vector& cameraPos);
+
+    // Retail's LOD groups (kb: modern-wmos; root MOHD flag 0x10, groups <root>_NNN_lodN.wmo): the level a group draws at
+    // by the camera's distance to it (yd) and the root's numLod (the base counted: 3 = base, lod1, lod2); 0 the base.
+    // [Wmo] LodGroups (live), LodDist (retail's wmoLodDist, 300) x LodDistScale (wmoLodDistScale); level n from n x
+    // that distance [believed: retail documents only the one distance].
+    uint32_t LodLevel(float distance, uint32_t numLod);
 }

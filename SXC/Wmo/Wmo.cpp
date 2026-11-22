@@ -110,6 +110,24 @@ namespace {
         static TerrainBlendSettings s_blend;
         return s_blend;
     }
+
+    // Retail's LOD groups (LodLevel).
+    struct LodSettings {
+        SXC::Settings::Bool on{"Wmo", "LodGroups", true, "WMOs: retail's LOD groups",
+            "Retail WMOs with lower details (root flag 0x10, groups <name>_NNN_lodN.wmo) draw them from a distance: fewer "
+            "vertices, baked textures (shader 21), their own doodad lists (a far exterior often none). Collision, portals and "
+            "liquids stay the full groups'. A direct swap; live, for comparing the frame rate."};
+        SXC::Settings::Float dist{"Wmo", "LodDist", 300.0f, 20.0f, 3000.0f, "WMOs: LOD distance (yd)",
+            "Retail's wmoLodDist (default 300): beyond this distance from a group the first lower detail, beyond twice it the "
+            "second, and so on [believed: retail documents only the one distance]."};
+        SXC::Settings::Float scale{"Wmo", "LodDistScale", 1.0f, 0.1f, 10.0f, "WMOs: LOD distance scale",
+            "Retail's wmoLodDistScale (its Environment Detail slider): x the LOD distance."};
+    };
+
+    LodSettings& Lod() {
+        static LodSettings s_lod;
+        return s_lod;
+    }
 }
 
 namespace SXC::Wmo {
@@ -238,5 +256,17 @@ namespace SXC::Wmo {
     const GroupExtra* Extra(const void* group) {
         const auto found = s_extra.find(group);
         return found == s_extra.end() ? nullptr : &found->second;
+    }
+
+    uint32_t LodLevel(float distance, uint32_t numLod) {
+        LodSettings& s = Lod();
+
+        if (!s.on.Get() || numLod < 2 || !(distance > 0.0f)) {
+            return 0;
+        }
+
+        const float step = std::max(s.dist.Get() * s.scale.Get(), 10.0f);
+        const float level = std::floor(distance / step);
+        return level >= static_cast<float>(numLod - 1) ? numLod - 1 : static_cast<uint32_t>(level);
     }
 }

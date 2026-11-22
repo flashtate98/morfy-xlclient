@@ -39,7 +39,7 @@ namespace SXC::Water {
             bool lightByDepth = false;    // the tint from the channel losses over the depth (x lightColour)
             float lightLossScale = 10.0f; // by depth: the light from above loses its colour this many times slower than the view
             float darkFloor = 0.25f;      // the least of the ambient that is left
-            float lampHalo = 0.1f;        // x our lamps lighting the water around them
+            float lampHalo = 0.03f;       // x our lamps lighting the water around them
         };
 
         // Without rows: the stock fog's reach and colour, the channels lost with distance, the light dimming
@@ -99,9 +99,9 @@ namespace SXC::Water {
             s.Float("DarkFloor").Group("Light").Default(0.25).Range(0, 1).Tooltip("The least of the ambient light that is left, however deep (darker, not black).");
             s.Text("Comment").Tooltip("Free text for the editor; never read.");
             // After the comment: added 2026-11-01, and older files are read by position (they lack these).
-            s.Float("LampHalo").Group("Glow").Default(0.1).Range(0, 1)
+            s.Float("LampHalo").Group("Glow").Default(0.03).Range(0, 1)
                 .Tooltip("Our lamps light the water around them (a halo, brighter looking toward the lamp): x their light scattered "
-                         "by the water (1: 5% per yd, far too strong with today's lamps; Seyri, 2026-11-22: 0.1). 0 off.");
+                         "by the water (1: 5% per yd, far too strong with today's lamps; Seyri's 0.03). 0 off.");
             return s;
         }
 
@@ -244,7 +244,7 @@ namespace SXC::Water {
                 k.darkFloor = row.Float(floor);
                 k.lightByDepth = row.Int(lightMode) == 1;
                 k.lightLossScale = row.Float(lightScale);
-                k.lampHalo = halo >= 0 ? row.Float(halo) : 0.1f;
+                k.lampHalo = halo >= 0 ? row.Float(halo) : 0.03f;
                 s_rows.push_back(std::move(r));
             }
         }
@@ -428,7 +428,7 @@ namespace SXC::Water {
             bool lightByDepth = false;
             float lightLossScale = 10.0f;
             float darkFloor = 0.25f;
-            float lampHalo = 0.1f;
+            float lampHalo = 0.03f;
         };
 
         MediumLook s_now;   // this frame's, smoothed (MediumLighting)

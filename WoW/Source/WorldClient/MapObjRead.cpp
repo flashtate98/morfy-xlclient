@@ -728,6 +728,11 @@ void CMapObjGroup::Create() {
     memcpy(this->m_fogs, header->m_fogIds, sizeof(this->m_fogs));
     this->m_wmoGroupId = header->m_uniqueID;
 
+    // SXC: retail's split groups (zero in 3.3.5's files)
+    this->m_sxcFlags2 = header->m_flags2;
+    this->m_sxcSplitIndex = (header->m_flags2 & (kSplitParent | kSplitChild)) ? header->m_splitGroupIndex : -1;
+    this->m_sxcNextSplitChild = (header->m_flags2 & kSplitChild) && header->m_nextSplitChild != 0xFFFF ? header->m_nextSplitChild : -1;
+
     if (parent->m_header->m_flags & 0x4) {
         this->m_liquidType = this->GetLiquidType(header->m_groupLiquid);
     } else {

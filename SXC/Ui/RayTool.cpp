@@ -4,6 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include "SXC/Api/sxc_world.h"
@@ -451,6 +452,109 @@ namespace {
         }
     }
 
+    // WMO faces by their flags (all 16 bits: MOPY's 8 and retail MPY2's high byte), drawn hot pink over the world and
+    // through walls: to find what retail's unknown face flags (0x100 on invisible collision faces in the goblin WMOs,
+    // kb: modern-wmos) mark. Loaded groups of the placed WMOs within the radius, each group's matching faces cached.
+    bool g_flagFaces = false;
+    uint32_t g_flagMask = 0x100;
+    float g_flagRadius = 150.0f;
+    constexpr uint32_t kMaxFlagFaces = 30000;   // per frame: ImGui's lists, not the GPU's
+
+    struct FlagCache {
+        const SMOPoly* polys = nullptr;
+        int32_t count = 0;
+        uint32_t mask = 0;
+        std::vector<uint32_t> faces;
+    };
+
+    std::unordered_map<const CMapObjGroup*, FlagCache> g_flagCache;
+
+    const std::vector<uint32_t>& FlaggedFaces(const CMapObjGroup* group) {
+        FlagCache& c = g_flagCache[group];
+
+        if (c.polys != group->m_polyList || c.count != group->m_polyListSize || c.mask != g_flagMask) {
+            c.polys = group->m_polyList;
+            c.count = group->m_polyListSize;
+            c.mask = g_flagMask;
+            c.faces.clear();
+
+            for (int32_t f = 0; f < group->m_polyListSize && 3 * f + 2 < group->m_indicesCount; f++) {
+                const SMOPoly& poly = group->m_polyList[f];
+
+                if ((poly.m_flags | (poly.m_flagsHigh << 8)) & g_flagMask) {
+                    c.faces.push_back(static_cast<uint32_t>(f));
+                }
+            }
+        }
+
+        return c.faces;
+    }
+
+    // Returns the faces drawn; `found` the matching faces within the radius (more than drawn past the cap).
+    uint32_t FlagFaces(ImDrawList* draw, const float centre[3], uint32_t& found) {
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        const float r2 = g_flagRadius * g_flagRadius;
+        uint32_t drawn = 0;
+        found = 0;
+
+        if (g_flagCache.size() > 4096) {
+            g_flagCache.clear();
+        }
+
+        for (CMapObjDef* def = CMap::mapObjDefHash.m_fulllist.Head(); def; def = CMap::mapObjDefHash.m_fulllist.Next(def)) {
+            CMapObj* obj = def->m_owner;
+            const CAaBox& box = def->m_bbox;
+            const float dx = std::max({ box.b.x - centre[0], 0.0f, centre[0] - box.t.x });
+            const float dy = std::max({ box.b.y - centre[1], 0.0f, centre[1] - box.t.y });
+            const float dz = std::max({ box.b.z - centre[2], 0.0f, centre[2] - box.t.z });
+
+            if (!obj || !obj->m_isGroupLoaded || dx * dx + dy * dy + dz * dz > r2) {
+                continue;
+            }
+
+            for (int32_t g = 0; g < static_cast<int32_t>(obj->m_mapObjGroupCount); g++) {
+                const CMapObjGroup* group = obj->m_mapObjGroupArray[g];
+
+                if (!group || !(group->m_unkLoadedFlag & 1) || !group->m_polyList || !group->m_indices || !group->m_vertexList) {
+                    continue;
+                }
+
+                for (uint32_t f : FlaggedFaces(group)) {
+                    const uint16_t* i = &group->m_indices[3 * f];
+                    const int32_t n = group->m_vertexListCount;
+
+                    if (i[0] >= n || i[1] >= n || i[2] >= n) {
+                        continue;
+                    }
+
+                    const C3Vector a = group->m_vertexList[i[0]] * def->m_mat;
+                    const C3Vector b = group->m_vertexList[i[1]] * def->m_mat;
+                    const C3Vector c = group->m_vertexList[i[2]] * def->m_mat;
+                    const float mx = (a.x + b.x + c.x) / 3.0f - centre[0], my = (a.y + b.y + c.y) / 3.0f - centre[1], mz = (a.z + b.z + c.z) / 3.0f - centre[2];
+
+                    if (mx * mx + my * my + mz * mz > r2) {
+                        continue;
+                    }
+
+                    found++;
+                    float ax, ay, bx, by, cx, cy;
+
+                    if (drawn >= kMaxFlagFaces || !SXC::WorldApi::ToWindow(a.x, a.y, a.z, ax, ay) ||
+                        !SXC::WorldApi::ToWindow(b.x, b.y, b.z, bx, by) || !SXC::WorldApi::ToWindow(c.x, c.y, c.z, cx, cy)) {
+                        continue;
+                    }
+
+                    const ImVec2 pa(ax * size.x, ay * size.y), pb(bx * size.x, by * size.y), pc(cx * size.x, cy * size.y);
+                    draw->AddTriangleFilled(pa, pb, pc, IM_COL32(255, 20, 147, 60));
+                    draw->AddTriangle(pa, pb, pc, IM_COL32(255, 20, 147, 200), 1.0f);
+                    drawn++;
+                }
+            }
+        }
+
+        return drawn;
+    }
+
     // A circle on the ground around the character, drawn segment by segment where both ends show.
     void Ring(ImDrawList* draw, const float centre[3], float radius) {
         const ImVec2 size = ImGui::GetIO().DisplaySize;
@@ -538,6 +642,26 @@ namespace SXC::RayTool {
         ImGui::SetNextItemWidth(200.0f);
         ImGui::SliderFloat("radius (yd)", &g_ring, 0.0f, 500.0f, g_ring > 0.0f ? "%.0f" : "off");
         ImGui::SetItemTooltip("A circle on the ground around the character, to see where a reach ends. Ctrl+click to type a value.");
+
+        ImGui::SeparatorText("WMO faces by flag");
+        ImGui::Checkbox("show (hot pink)", &g_flagFaces);
+        ImGui::SetItemTooltip("Every WMO triangle within the radius whose face flags meet the mask, drawn over the world and "
+            "through walls. 0x100: retail's unknown flag on invisible collision faces (goblin WMOs). MOPY's own: 0x01 "
+            "transition, 0x02 no camera collision, 0x04 detail, 0x08 collision, 0x10 hint, 0x20 render, 0x40 cull objects.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(70.0f);
+        ImGui::InputScalar("mask", ImGuiDataType_U32, &g_flagMask, nullptr, nullptr, "%04X", ImGuiInputTextFlags_CharsHexadecimal);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(120.0f);
+        ImGui::SliderFloat("within (yd)", &g_flagRadius, 10.0f, 1000.0f, "%.0f");
+        uint32_t flagFound = 0, flagDrawn = 0;
+        ImDrawList* world = ImGui::GetBackgroundDrawList(ImGui::GetMainViewport());
+
+        if (g_flagFaces && hasPlayer) {
+            flagDrawn = FlagFaces(world, player, flagFound);
+            ImGui::TextDisabled("%u faces within %.0f yd, %u on screen%s", flagFound, g_flagRadius, flagDrawn,
+                                flagDrawn >= kMaxFlagFaces ? " (capped)" : "");
+        }
 
         ImGui::SeparatorText("Pinned");
 

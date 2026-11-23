@@ -1638,6 +1638,18 @@ void CMapObj::RenderThruPortals(uint32_t groupNum, uint32_t fromGroup, CRect& nd
         return;
     }
 
+    // SXC: a split child (retail, 9.2+) has no portals: the camera standing in it is in its parent's room, so the walk
+    // goes from the parent (which draws the children with it, below).
+    if ((group->m_sxcFlags2 & CMapObjGroup::kSplitChild) && group->m_sxcSplitIndex >= 0 && group->m_sxcSplitIndex < this->m_groupInfoCount &&
+        static_cast<uint32_t>(group->m_sxcSplitIndex) != groupNum) {
+        CMapObjGroup* parent = this->GetGroup(group->m_sxcSplitIndex, 0);
+
+        if (parent && (parent->m_sxcFlags2 & CMapObjGroup::kSplitParent)) {
+            this->RenderThruPortals(static_cast<uint32_t>(group->m_sxcSplitIndex), fromGroup, ndcRect, depth, interior);
+            return;
+        }
+    }
+
     if (interior && (group->m_flags & 0x48)) {
         interior = 0;
     }
@@ -1650,6 +1662,27 @@ void CMapObj::RenderThruPortals(uint32_t groupNum, uint32_t fromGroup, CRect& nd
 
     if (CMapObj::gRenderCallback) {
         CMapObj::gRenderCallback(groupNum, CMapObj::gRenderUserParam);
+
+        // SXC: a split parent's children are parts of its room: seen wherever it is, through the same portal view.
+        // The chain runs through the children's headers (first child from the parent, then each child's next); a
+        // child not loaded yet ends it for this frame.
+        if (group->m_sxcFlags2 & CMapObjGroup::kSplitParent) {
+            int32_t child = group->m_sxcSplitIndex;
+
+            for (uint32_t n = 0; child >= 0 && child < this->m_groupInfoCount && n < 256; n++) {
+                CMapObjGroup* part = this->GetGroup(child, 0);
+
+                if (!part || !(part->m_sxcFlags2 & CMapObjGroup::kSplitChild) || part->m_sxcSplitIndex != static_cast<int32_t>(groupNum)) {
+                    break;
+                }
+
+                if (!(part->m_flags & 0x10000)) {
+                    CMapObj::gRenderCallback(static_cast<uint32_t>(child), CMapObj::gRenderUserParam);
+                }
+
+                child = part->m_sxcNextSplitChild;
+            }
+        }
     }
 
     if (!group->m_portalCount) {

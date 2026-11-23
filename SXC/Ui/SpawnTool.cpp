@@ -29,6 +29,8 @@ namespace {
         std::string path;
         C3Vector position;
         float facing = 0.0f;
+        bool snap = true;
+        int16_t doodadSet = 0;   // drawn beside set 0 (the WMO's global doodads, always drawn)
     };
 
     std::vector<Spawned> g_spawned;
@@ -83,6 +85,52 @@ namespace {
 #endif
     }
 
+    // As a game object's WMO (CGGameObject_C's model): waits for the root, snapped into the chunks it covers. A doodad
+    // set past 0 goes in as the game objects' set override (CMapObj::CreateRefs draws set 0, the def's set and those).
+    CMapBaseObj* Create(const Spawned& sp) {
+        const int16_t sets[1] = { sp.doodadSet };
+        return CWorld::ObjectCreate(sp.path.c_str(), sp.position, sp.facing, 1, sp.snap ? 1 : 0, 0, sp.doodadSet > 0 ? 1 : 0,
+                                    sets, nullptr, 0);
+    }
+
+    // The WMO's doodad sets by name, for the list's set choice; changing it creates the WMO again with that set (the
+    // doodads are made as its groups are).
+    void DoodadSetChoice(Spawned& sp) {
+        const CMapObjDef* def = static_cast<const CMapObjDef*>(sp.object);
+        const CMapObj* obj = def ? def->m_owner : nullptr;
+
+        if (!obj || !obj->m_isGroupLoaded || !obj->m_doodadSetList || obj->m_doodadSetCount < 2) {
+            return;
+        }
+
+        const auto name = [&](uint32_t i) {
+            char text[64];
+            const SMODoodadSet& set = obj->m_doodadSetList[i];
+            std::snprintf(text, sizeof(text), "%u %.20s (%u)", i, set.m_name, set.m_count);
+            return std::string(text);
+        };
+
+        const uint32_t current = static_cast<uint32_t>(sp.doodadSet) < obj->m_doodadSetCount ? static_cast<uint32_t>(sp.doodadSet) : 0;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(220.0f);
+
+        if (ImGui::BeginCombo("doodads", name(current).c_str())) {
+            for (uint32_t i = 0; i < obj->m_doodadSetCount; i++) {
+                if (ImGui::Selectable(name(i).c_str(), i == current) && i != current) {
+                    CWorld::ObjectDestroy(sp.object);
+                    sp.doodadSet = static_cast<int16_t>(i);
+                    sp.object = Create(sp);
+                    g_status = sp.object ? sp.path + ": doodad set " + name(i) : sp.path + ": not created again";
+                }
+            }
+
+            ImGui::EndCombo();
+        }
+
+        ImGui::SetItemTooltip("Set 0 (the WMO's global doodads) always draws; the chosen set draws beside it. Changing it "
+            "places the WMO again.");
+    }
+
     void Spawn() {
         CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
         const sxc_world_api* api = SXC::WorldApi::Api();
@@ -117,15 +165,15 @@ namespace {
         C3Vector position = player->GetPosition();
         position.z += g_lift;
         const float facing = player->GetFacing() + g_turn * 3.14159265f / 180.0f;
-        // As a game object's WMO (CGGameObject_C's model): waits for the root, snapped into the chunks it covers.
-        CMapBaseObj* object = CWorld::ObjectCreate(path.c_str(), position, facing, 1, g_snap ? 1 : 0, 0, 0, nullptr, nullptr, 0);
+        Spawned sp{ nullptr, path, position, facing, g_snap, 0 };
+        sp.object = Create(sp);
 
-        if (!object) {
+        if (!sp.object) {
             g_status = path + ": not created";
             return;
         }
 
-        g_spawned.push_back(Spawned{ object, path, position, facing });
+        g_spawned.push_back(sp);
         char text[256];
         std::snprintf(text, sizeof(text), "spawned at %.1f, %.1f, %.1f facing %.0f deg", position.x, position.y, position.z, facing * 180.0f / 3.14159265f);
         g_status = text;
@@ -136,7 +184,9 @@ namespace {
 namespace SXC::SpawnTool {
     void ReleaseAll() {
         for (Spawned& sp : g_spawned) {
-            CWorld::ObjectDestroy(sp.object);
+            if (sp.object) {
+                CWorld::ObjectDestroy(sp.object);
+            }
         }
 
         g_spawned.clear();
@@ -189,8 +239,12 @@ namespace SXC::SpawnTool {
             Spawned& sp = g_spawned[i];
             ImGui::PushID(static_cast<int>(i));
 
-            if (ImGui::SmallButton("x")) {
-                CWorld::ObjectDestroy(sp.object);
+            // (none: placing it again with another doodad set failed)
+            if (!sp.object || ImGui::SmallButton("x")) {
+                if (sp.object) {
+                    CWorld::ObjectDestroy(sp.object);
+                }
+
                 g_spawned.erase(g_spawned.begin() + static_cast<std::ptrdiff_t>(i));
                 ImGui::PopID();
                 break;
@@ -201,6 +255,7 @@ namespace SXC::SpawnTool {
             const CMapObj* obj = def->m_owner;
             ImGui::Text("%s  (%.0f, %.0f, %.0f)  %s", sp.path.c_str(), sp.position.x, sp.position.y, sp.position.z,
                 obj && obj->m_isGroupLoaded ? "loaded" : "loading...");
+            DoodadSetChoice(sp);
             ImGui::PopID();
         }
     }

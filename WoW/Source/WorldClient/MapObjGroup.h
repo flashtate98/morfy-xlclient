@@ -228,6 +228,13 @@ class CMapObjGroup {
     // to SMOPoly, and every group's batches (SMOBatch). Freed in Clear.
     SMOPoly* m_sxcPolys = nullptr;
     SMOBatch* m_sxcBatches = nullptr;
+    // SXC: retail's split groups (SMOGroupHeader's flags2, links), read in Create; the portal walk draws a parent's
+    // children with it and walks from the parent when the camera stands in a child (CMapObj::RenderThruPortals).
+    static constexpr uint32_t kSplitParent = 0x40;
+    static constexpr uint32_t kSplitChild = 0x80;
+    uint32_t m_sxcFlags2 = 0;
+    int32_t m_sxcSplitIndex = -1;
+    int32_t m_sxcNextSplitChild = -1;
 
     CMapObjGroup();
     ~CMapObjGroup();
@@ -289,8 +296,11 @@ struct SMOGroupHeader {
     /* 0030 */ uint8_t m_fogIds [4];
     /* 0034 */ uint32_t m_groupLiquid;
     /* 0038 */ uint32_t m_uniqueID;
-    /* 003C */ uint32_t unused_003C;
-    /* 0040 */ uint32_t unused_0040;
+    // SXC: retail's (unused in 3.3.5, zero in its files). Split groups (9.2+): a parent (flags2 0x40) is the room the
+    // portals know, its children (0x80, groups named <name>_cs<n>) carry parts of it and have no portals.
+    /* 003C */ uint32_t m_flags2;
+    /* 0040 */ int16_t m_splitGroupIndex;    // a parent: its first child; a child: its parent
+    /* 0042 */ uint16_t m_nextSplitChild;    // a child: the next child of the same parent (0xFFFF: the last)
 };
 
 struct SMOLTile {

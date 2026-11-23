@@ -16,6 +16,7 @@
 #include "WoW/Source/WorldClient/MapObjGroup.h"
 #include "WoW/Source/DB/DBClient/DBClient.h"  // SXC: retail liquid types checked against LiquidType.dbc
 #include "SXC/Wmo/Wmo.h"                       // SXC: our WMO shader's extra vertex data
+#include "Engine/Source/Services/Texture.h"   // SXC: 21's black stand-in (TextureCreateSolid)
 #include "WarcraftXL/Seams.h"
 
 // STATIC: 0x00ADFC4C
@@ -290,8 +291,9 @@ void CMapObj::CreateMaterial(uint8_t texture) {
         case 2:
         case 4:
             // SXC: retail's Parallax (22) and Dragonflight's 23, drawn as 0 on the translated path, keep their
-            // second texture (the glass's shine; 23's first layer) for our WMO shader; 0 doesn't sample it.
-            if (fileShader != 22 && fileShader != 23) {
+            // second texture (the glass's shine; 23's first layer) for our WMO shader; 0 doesn't sample it. So does
+            // 21 (Lod: the lower detail's baked light, <group>_lodN_l.blp).
+            if (fileShader != 22 && fileShader != 23 && !(fileShader == 21 && *texture2)) {
                 texture2 = nullptr;
             }
             break;
@@ -315,6 +317,13 @@ void CMapObj::CreateMaterial(uint8_t texture) {
 
     if (texture2) {
         material.Textures()[1] = CMap::LoadTexture(texture2);
+    } else if (fileShader == 21) {
+        // SXC: 21 without its baked light (an exterior's lower detail, lit by the sun alone): a black one, as our WMO
+        // shader adds the second texture to the ambient and an empty slot is bound white.
+        CImVector black;
+        black.r = black.g = black.b = 0;
+        black.a = 0xFF;
+        material.Textures()[1] = TextureCreateSolid(black);
     } else {
         material.Textures()[1] = nullptr;
     }

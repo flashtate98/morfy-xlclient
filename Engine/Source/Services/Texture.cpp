@@ -1832,6 +1832,10 @@ int32_t PumpBlpTextureAsync(CTexture* texture, void* data) {
     if (width == 6 * height) {
         target = GxTex_CubeMap;
         faceWidth = width / 6;
+    } else if (((width & (width - 1)) || (height & (height - 1))) && g_theGxDevicePtr->Caps().m_texTarget[GxTex_NonPow2] == 1) {
+        // SXC: a size that isn't a power of two (retail's WMO lower details: 768x768, 1280x1024 atlases) as the
+        // non-power-of-two target: GxTexCreate refuses it for GxTex_2d, and the texture drew the green default.
+        target = GxTex_NonPow2;
     }
 
     texture->m_gxHeight = height;

@@ -104,6 +104,7 @@
 #include "SXC/Grass/Grass.h"  // SXC: the instanced grass
 #include "SXC/Ui/SpawnTool.h"  // SXC: the Spawn panel's WMOs, released on unload
 #include "SXC/Water/Medium.h"  // SXC: the underwater medium
+#include "SXC/Wmo/Wmo.h"       // SXC: retail's LOD groups (one level per WMO or per group)
 #include "SXC/Profiler/Profiler.h"  // SXC: the frame profiler
 #include "SXC/View/View.h"  // SXC: the mirror's frustum, culled for too
 
@@ -3098,6 +3099,12 @@ static float SxcDistanceToBox(const CAaBox& box) {
     return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
+// ... the distance a group's lower detail is chosen by: the whole placed WMO's box (one level for all its groups), or
+// the group's own ([Wmo] LodPerGroup).
+static float SxcLodDistance(const CMapObjDef* def, const CMapObjDefGroup* group) {
+    return SxcDistanceToBox(SXC::Wmo::LodPerGroup() || !def ? group->m_bbox : def->m_bbox);
+}
+
 void CWorldScene::RenderMapObjDefGroups() {
     g_theGxDevicePtr->RsPush();
     CWorldScene::frustumIndex++;
@@ -3137,7 +3144,7 @@ void CWorldScene::RenderMapObjDefGroups() {
             }
 
             s_curGroupIsInterior = interior;
-            CMapObj::s_sxcLodDistance = SxcDistanceToBox(group->m_bbox);  // SXC: retail's LOD groups
+            CMapObj::s_sxcLodDistance = SxcLodDistance(mapObjDef, group);  // SXC: retail's LOD groups
             mapObj->RenderGroup(group->m_groupNum, mapObjDef->m_invMat, &group->m_frustumList);
             CMapObj::s_sxcLodDistance = -1.0f;
         }
@@ -4174,7 +4181,7 @@ void CWorldScene::CullThroughPortal(CRect* rect) {
             int32_t interior = group->m_flags & 0x8000;
 
             // SXC: not where a retail lower detail draws without a doodad list
-            if (!def->m_owner->SxcLodHidesDoodads(group->m_groupNum, SxcDistanceToBox(group->m_bbox))) {
+            if (!def->m_owner->SxcLodHidesDoodads(group->m_groupNum, SxcLodDistance(def, group))) {
                 CWorldScene::CullDoodadsInterior(&group->m_doodadDefLinkList, group->m_frustumList.Head(), fadeLevel, interior);
             }
             CWorldScene::CullEntitysInterior(&group->m_entityLinkList, group->m_frustumList.Head(), 1, interior);
@@ -4201,7 +4208,7 @@ void CWorldScene::CullMapObjDefGroups(CSortEntry* entry, CRect* rect, uint32_t i
             mapObjDef->CullMapObjDefGroupFromExterior(group, rect, 0);
 
             // SXC: not where a retail lower detail draws without a doodad list
-            if (!mapObjDef->m_owner->SxcLodHidesDoodads(group->m_groupNum, SxcDistanceToBox(group->m_bbox))) {
+            if (!mapObjDef->m_owner->SxcLodHidesDoodads(group->m_groupNum, SxcLodDistance(mapObjDef, group))) {
                 CWorldScene::AddDoodadDefs(&group->m_doodadDefLinkList, index);
             }
         }
@@ -4225,7 +4232,7 @@ void CWorldScene::CullMapObjDefGroup() {
         int32_t interior = group->m_flags & MAPOBJ_FLAG_INT_FOG;
 
         // SXC: not where a retail lower detail draws without a doodad list
-        if (!mapObjDef->m_owner->SxcLodHidesDoodads(group->m_groupNum, SxcDistanceToBox(group->m_bbox))) {
+        if (!mapObjDef->m_owner->SxcLodHidesDoodads(group->m_groupNum, SxcLodDistance(mapObjDef, group))) {
             CWorldScene::CullDoodadsInterior(&group->m_doodadDefLinkList, group->m_frustumList.Head(), fadeLevel, group->m_flags & MAPOBJ_FLAG_INT_FOG);
         }
         CWorldScene::CullEntitysInterior(&group->m_entityLinkList, group->m_frustumList.Head(), 0, interior);

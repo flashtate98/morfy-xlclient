@@ -354,6 +354,14 @@ void main()
         }
 #endif
     }
+    else if (kShader == 21)
+    {
+        // Lod (retail's MapObjLod: a lower detail's baked look): the baked diffuse lit as usual, its second texture (the
+        // group's baked light, <group>_lodN_l.blp, sampled by the first UV set as retail does) x 2 added to the ambient,
+        // so x the diffuse and unshadowed; black where the material has none. Retail's third texture (emissive, added
+        // last) isn't used by the materials seen (Kul Tiras: 109, none).
+        added = material * texture(s1, inTex0).rgb * 2.0;
+    }
     else if (kShader == 18)
     {
         // TwoLayerDiffuseMod2x: the second layer over the first by its alpha, the first back by the blend,

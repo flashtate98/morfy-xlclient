@@ -16,6 +16,9 @@
 #include "WoW/Source/WorldClient/MapObjGroup.h"
 #include "WoW/Source/WorldClient/Types.h"
 #include "WoW/Source/WorldClient/World.h"
+#include "Engine/Source/Gx/CGxTex.h"
+#include "Engine/Source/Services/Texture.h"
+#include <algorithm>
 
 namespace SXC::WorldApi {
     const sxc_world_api* Api();
@@ -296,6 +299,52 @@ namespace {
 
             const C2Vector uv = v < group->m_textureVertexListCount ? group->m_textureVertexList[v] : C2Vector(0.0f, 0.0f);
             Line(out, "corner %u (vertex %u): MOCV %s, blend alpha %s, uv %.2f,%.2f%s", k, v, colour, blend, uv.x, uv.y, uv2);
+        }
+
+        // Retail's lower details (CMapObj::SxcLodGroup): the level the group draws at from the camera, and that lower
+        // detail's batches, their materials and the textures bound (the GPU texture's size and kind). Everything above
+        // is the full group's: collision stays its own.
+        if (def && mapObj->m_header && (mapObj->m_header->m_flags & 0x10) && groupNum < static_cast<uint32_t>(mapObj->m_groupInfoCount)) {
+            const C3Vector cam = start * def->m_invMat;
+            // The box the level is chosen by (World.cpp's SxcLodDistance): the group's, or the whole WMO's.
+            const CAaBox& box = SXC::Wmo::LodPerGroup() ? mapObj->m_groupInfo[groupNum].m_boundingBox : mapObj->m_bbox;
+            const float dx = std::max({ box.b.x - cam.x, 0.0f, cam.x - box.t.x });
+            const float dy = std::max({ box.b.y - cam.y, 0.0f, cam.y - box.t.y });
+            const float dz = std::max({ box.b.z - cam.z, 0.0f, cam.z - box.t.z });
+            const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const uint32_t numLod = mapObj->m_header->m_numLod;
+            const uint32_t level = SXC::Wmo::LodLevel(distance, numLod);
+            CMapObjGroup* lod = mapObj->SxcLodGroup(static_cast<int32_t>(groupNum), distance);
+            Line(out, "lower detail: level %u (numLod %u) at %.0f yd%s", level, numLod, distance,
+                 level && lod == group ? ": not loaded or missing, the full group draws" : "");
+
+            for (int32_t i = 0; lod && lod != group && i < lod->m_batchListCount; i++) {
+                const SMOBatch& batch = lod->m_batchList[i];
+                Line(out, "  lod batch %d: indices %u+%u, vertices %u-%u, material %u", i, batch.m_indexStart, batch.m_indexCount,
+                     batch.m_vertexStart, batch.m_vertexEnd, batch.m_texture);
+
+                if (batch.m_texture >= mapObj->m_materialsCount) {
+                    continue;
+                }
+
+                SMOMaterial& material = mapObj->m_materialList[batch.m_texture];
+                const MapObjCata::ShaderNote note = MapObjCata::Note(material);
+                Line(out, "    shader %u (drawn %u), blend %u, flags 0x%x", note.known ? note.retail : material.m_shader,
+                     MapObjCata::OurShaderId(material, material.m_shader), material.m_blendMode, material.m_flags);
+
+                for (uint32_t k = 0; k < 2; k++) {
+                    CTexture* texture = material.Textures()[k];
+                    CGxTex* gx = texture ? TextureGetGxTex(texture, 0, nullptr) : nullptr;
+                    Line(out, "    texture %u: %s; GPU %ux%u, target %d, format %d", k + 1, texture ? texture->m_filename : "-",
+                         gx ? gx->m_width : 0, gx ? gx->m_height : 0, gx ? static_cast<int>(gx->m_target) : -1,
+                         gx ? static_cast<int>(gx->m_format) : -1);
+                }
+            }
+
+            if (lod && lod != group) {
+                Line(out, "  lod group: %d vertices, %d indices, %s", lod->m_vertexListCount, lod->m_indicesCount,
+                     lod->m_colorVertexList ? "vertex colours" : "no vertex colours");
+            }
         }
 
         return out;

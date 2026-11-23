@@ -80,4 +80,7 @@ namespace SXC::Wmo {
     // [Wmo] LodGroups (live), LodDist (retail's wmoLodDist, 300) x LodDistScale (wmoLodDistScale); level n from n x
     // that distance [believed: retail documents only the one distance].
     uint32_t LodLevel(float distance, uint32_t numLod);
+    // [Wmo] LodPerGroup: each group by its own distance (off: one level for the whole placed WMO, by the distance to its
+    // box; the default, as mixed levels broke the mapping on large WMOs, Kul Tiras' prison 2026-11-23).
+    bool LodPerGroup();
 }

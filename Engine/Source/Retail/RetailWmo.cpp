@@ -331,6 +331,10 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
                 const uint8_t* batch = moba->data + b;
                 const uint32_t first = U32(batch + 12) / 3, count = U16(batch + 16) / 3;
                 const uint16_t material = (batch[22] & 0x2) ? U16(batch + 10) : batch[23];
+                // A lower detail's material sits at the end of the root's list, past 255 in a large WMO (the seawall's
+                // 510); drawn with material 0 it took the wrong texture. Refused: the full group draws there.
+                // TODO(modern-wmos): more than 255 materials.
+                if (material > 0xFE) return Fail(error, "a lower detail with material " + std::to_string(material) + " (past 255): the full group draws");
                 for (uint32_t t = first; t < first + count && t * 2 + 1 < faces.size(); t++) {
                     faces[t * 2 + 1] = material > 0xFE ? 0 : uint8_t(material);
                 }

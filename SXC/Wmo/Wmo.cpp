@@ -122,6 +122,9 @@ namespace {
             "second, and so on [believed: retail documents only the one distance]."};
         SXC::Settings::Float scale{"Wmo", "LodDistScale", 1.0f, 0.1f, 10.0f, "WMOs: LOD distance scale",
             "Retail's wmoLodDistScale (its Environment Detail slider): x the LOD distance."};
+        SXC::Settings::Bool perGroup{"Wmo", "LodPerGroup", false, "WMOs: LOD level per group",
+            "On: each group draws the lower detail for its own distance (a large WMO mixes levels). Off: one level for the "
+            "whole placed WMO, by the distance to its box (wowdev's MGI2 reads as levels the groups belong to)."};
     };
 
     LodSettings& Lod() {
@@ -163,12 +166,13 @@ namespace SXC::Wmo {
         // WmoWindows, WmoWindow.frag; DrawWindows). Past Cataclysm's: 15 and 19 (two UV sets, two
         // textures, as their fallback 6 loads them), 18 and 20 (and a third texture through the third UV set:
         // CreateMaterial loads it, Vulkan/WmoExtra carries the set); 23 wants its extra textures, 22 a
-        // tangent-space view, 16 the terrain under it; 21 is the LOD groups'. 22 and 23 (our reconstructions):
+        // tangent-space view, 16 the terrain under it; 21 (Lod) the lower details' baked look: its second texture (the
+        // baked light, _lodN_l) added to the ambient, a black one where there's none (CreateMaterial). 22 and 23 (our reconstructions):
         // their further textures on stages 8-13 (CreateMaterial loads them from SXMT); 22 its tangent space from
         // the pixel's derivatives, 23 the fourth UV set and MOC2 from Vulkan/WmoExtra. 16: retail's effect is
         // Diffuse's (mapobj.wfx), its terrain blend came from the ADT's baked meshes; ours draws it as 0 until
         // our own blend with the terrain under it.
-        return shader <= 16 || (shader >= 18 && shader <= 20) || shader == 22 || shader == 23;
+        return shader <= 16 || (shader >= 18 && shader <= 23);
     }
 
     void ParallaxParams(float out[16]) {
@@ -256,6 +260,10 @@ namespace SXC::Wmo {
     const GroupExtra* Extra(const void* group) {
         const auto found = s_extra.find(group);
         return found == s_extra.end() ? nullptr : &found->second;
+    }
+
+    bool LodPerGroup() {
+        return Lod().perGroup.Get();
     }
 
     uint32_t LodLevel(float distance, uint32_t numLod) {

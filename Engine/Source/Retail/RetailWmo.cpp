@@ -195,9 +195,6 @@ bool PrepareWmoRoot(const std::vector<uint8_t>& raw, const PathOfFileDataId& pat
         }
         textureNames = std::move(names.bytes);
     }
-    if (materials.size() / 64 > 255) {
-        root.notes.push_back(std::to_string(materials.size() / 64) + " materials; 3.3.5 batches and faces address 255");
-    }
 
     // Doodads: retail names them by FileDataID (MODI), and MODD's name field is an index into it.
     std::vector<uint8_t> doodadNames, doodadDefs;
@@ -292,19 +289,17 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
     std::vector<uint8_t> header(mogp->data, mogp->data + 0x44);
     uint32_t flags = U32(header.data() + 8);
 
-    // Faces: MPY2 (since Dragonflight) has 16-bit flags and material ids; 3.3.5 reads 8 bits of each.
+    // Faces: MOPY (8-bit flags and material ids) or MPY2 (since Dragonflight, 16 bits each), written as they are: the
+    // client reads either (CMapObjGroup::CreateDataPointers, SMOPoly). TODO(modern-wmos): MPY2's flags past 0xFF.
     std::vector<uint8_t> faces;
+    uint32_t facesTag = Tag("MOPY");
+    size_t faceSize = 2;
     if (const Chunk* mopy = Find(chunks, Tag("MOPY"))) {
         faces.assign(mopy->data, mopy->data + mopy->size);
     } else if (const Chunk* mpy2 = Find(chunks, Tag("MPY2"))) {
-        size_t clamped = 0;
-        for (size_t i = 0; i + 4 <= mpy2->size; i += 4) {
-            const uint16_t faceFlags = U16(mpy2->data + i), material = U16(mpy2->data + i + 2);
-            faces.push_back(uint8_t(faceFlags));
-            if (material != 0xFFFF && material > 0xFE) clamped++;
-            faces.push_back(material == 0xFFFF ? 0xFF : material > 0xFE ? 0 : uint8_t(material));
-        }
-        if (clamped) group.notes.push_back(std::to_string(clamped) + " faces with a material past 254 drawn with material 0");
+        faces.assign(mpy2->data, mpy2->data + mpy2->size);
+        facesTag = Tag("MPY2");
+        faceSize = 4;
     }
     // Neither: a group without geometry (only portals, MOPL: written with empty geometry chunks), or a lower detail
     // (below, once the indices are read).
@@ -324,19 +319,19 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
 
     // A lower detail (<root>_NNN_lodN.wmo) has triangles but no faces (no collision of its own): one face per
     // triangle, its batch's material, no flags (3.3.5 draws by batch; the faces are for collision and picking).
+    // MPY2, since a lower detail's materials sit at the end of the root's list, past 255 in a large WMO (the
+    // seawall's 510).
     if (faces.empty() && !indices.empty()) {
-        faces.assign(indices.size() / 6 * 2, 0);
+        facesTag = Tag("MPY2");
+        faceSize = 4;
+        faces.assign(indices.size() / 6 * 4, 0);
         if (const Chunk* moba = Find(chunks, Tag("MOBA"))) {
             for (size_t b = 0; b + 24 <= moba->size; b += 24) {
                 const uint8_t* batch = moba->data + b;
                 const uint32_t first = U32(batch + 12) / 3, count = U16(batch + 16) / 3;
                 const uint16_t material = (batch[22] & 0x2) ? U16(batch + 10) : batch[23];
-                // A lower detail's material sits at the end of the root's list, past 255 in a large WMO (the seawall's
-                // 510); drawn with material 0 it took the wrong texture. Refused: the full group draws there.
-                // TODO(modern-wmos): more than 255 materials.
-                if (material > 0xFE) return Fail(error, "a lower detail with material " + std::to_string(material) + " (past 255): the full group draws");
-                for (uint32_t t = first; t < first + count && t * 2 + 1 < faces.size(); t++) {
-                    faces[t * 2 + 1] = material > 0xFE ? 0 : uint8_t(material);
+                for (uint32_t t = first; t < first + count && t * 4 + 3 < faces.size(); t++) {
+                    Put16(faces.data() + t * 4 + 2, material);
                 }
             }
         }
@@ -348,14 +343,15 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
     const Chunk* movt = Find(chunks, Tag("MOVT"));
     if (movt && movt->size % 12) return Fail(error, "MOVT is not 12-byte vertices");
     const size_t vertexCount = movt ? movt->size / 12 : 0;
-    if (faces.size() / 2 != indices.size() / 6) return Fail(error, std::to_string(faces.size() / 2) + " faces for " + std::to_string(indices.size() / 6) + " triangles");
+    if (faces.size() / faceSize != indices.size() / 6) return Fail(error, std::to_string(faces.size() / faceSize) + " faces for " + std::to_string(indices.size() / 6) + " triangles");
     if (vertexCount > 0x10000) return Fail(error, std::to_string(vertexCount) + " vertices; 3.3.5 groups index with 16 bits");
 
     // Batches: since Legion the first 10 bytes are no bounding box and a material past 255 sits at byte 10
-    // (batch flag 0x2). 3.3.5 culls batches by their box: computed from the batch's vertices.
+    // (batch flag 0x2). 3.3.5 culls batches by their box: computed from the batch's vertices. A material past 255
+    // stays at byte 10 with the flag, over the box's top z, which the client then computes itself
+    // (CMapObjGroup::CreateDataPointers, SMOBatchFile).
     std::vector<uint8_t> batches;
     if (const Chunk* moba = Find(chunks, Tag("MOBA"))) batches.assign(moba->data, moba->data + moba->size);
-    size_t largeMaterials = 0;
     for (size_t b = 0; b + 24 <= batches.size(); b += 24) {
         uint8_t* batch = batches.data() + b;
         const uint16_t first = U16(batch + 18), last = U16(batch + 20);
@@ -375,11 +371,15 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
             Put16(batch + k * 2, uint16_t(int16_t(any ? std::max(-32768.0f, std::floor(lo[k])) : 0)));
             Put16(batch + 6 + k * 2, uint16_t(int16_t(any ? std::min(32767.0f, std::ceil(hi[k])) : 0)));
         }
-        if (material > 0xFF) largeMaterials++;
-        batch[23] = material > 0xFF ? 0 : uint8_t(material);
-        batch[22] = batchFlags & ~0x2;
+        if (material > 0xFF) {
+            Put16(batch + 10, material);
+            batch[23] = 0;
+            batch[22] = batchFlags | 0x2;
+        } else {
+            batch[23] = uint8_t(material);
+            batch[22] = batchFlags & ~0x2;
+        }
     }
-    if (largeMaterials) group.notes.push_back(std::to_string(largeMaterials) + " batches with a material past 255 drawn with material 0");
 
     // The optional chunks, written only where both the flag and the chunk are there (3.3.5 reads by flag).
     const auto keep = [&](uint32_t flag, bool present) { if (!present) flags &= ~flag; return present && (flags & flag); };
@@ -391,7 +391,7 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
 
     std::vector<uint8_t> body;
     Writer w{body};
-    w.Chunk(Tag("MOPY"), faces);
+    w.Chunk(facesTag, faces);
     w.Chunk(Tag("MOVI"), indices);
     w.Copy(movt, Tag("MOVT"));
     w.Copy(Find(chunks, Tag("MONR")), Tag("MONR"));

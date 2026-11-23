@@ -205,7 +205,7 @@ class CMapObj : public CMapObjIndex, public TSHashObject<CMapObj, HASHKEY_NONE> 
     bool SxcLodHidesDoodads(int32_t groupIndex, float distance);
     void SxcFreeLods();
     static float s_sxcLodDistance;
-    void CreateMaterial(uint8_t texture);
+    void CreateMaterial(uint16_t texture);
     void CreateMaterials();
     bool TestBounds(CAaBox& box);
     bool TestBounds(C3Vector& start, C3Vector& end);
@@ -244,6 +244,27 @@ class CMapObj : public CMapObjIndex, public TSHashObject<CMapObj, HASHKEY_NONE> 
     uint16_t ClipGroupGeometry(CMapObjGroup* group, const C44Matrix& matrix, const CImVector* color, int32_t magma, float texCoord1U, uint32_t stride, C3Vector** position, C3Vector** normal, CImVector** vertexColor, C2Vector** texCoord0, C2Vector** texCoord1, uint16_t** indices, uint16_t baseVertex);
 };
 
+// A batch as the file stores it (MOBA, 24 bytes). Since Legion, flag 0x2 puts a material past 255 at bytes 10-11,
+// where 3.3.5 keeps the box's top z: the box is then computed from the batch's vertices (CreateDataPointers).
+struct SMOBatchFile {
+    /* 0000 */ int16_t m_box[6];
+    /* 000C */ uint32_t m_indexStart;
+    /* 0010 */ uint16_t m_indexCount;
+    /* 0012 */ uint16_t m_vertexStart;
+    /* 0014 */ uint16_t m_vertexEnd;
+    /* 0016 */ uint8_t m_flags;
+    /* 0017 */ uint8_t m_material;
+
+    static constexpr uint8_t kLargeMaterial = 0x2;
+
+    bool LargeMaterial() const { return (this->m_flags & kLargeMaterial) != 0; }
+    uint16_t Material() const { return this->LargeMaterial() ? static_cast<uint16_t>(static_cast<uint16_t>(this->m_box[5])) : this->m_material; }
+};
+static_assert(sizeof(SMOBatchFile) == 24, "MOBA entries are 24 bytes");
+
+// SXC: the batch in memory, copied from the file's (SMOBatchFile) so the material is 16 bits wide (retail WMOs have
+// up to several hundred materials; the casino raid 480). Was the file's struct, used in place, with an 8-bit
+// m_texture.
 struct SMOBatch {
     /* 0000 */ int16_t m_bx;
     /* 0002 */ int16_t m_by;
@@ -255,8 +276,8 @@ struct SMOBatch {
     /* 0010 */ uint16_t m_indexCount;
     /* 0012 */ uint16_t m_vertexStart;
     /* 0014 */ uint16_t m_vertexEnd;
-    /* 0016 */ uint8_t m_flags;
-    /* 0017 */ uint8_t m_texture;
+    /* 0016 */ uint8_t m_flags;   // the file's low nibble (0x2 consumed); the high nibble is the renderer's cull mark
+    /* 0018 */ uint16_t m_material;
 };
 
 struct SMODoodadSet {

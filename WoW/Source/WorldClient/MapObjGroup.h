@@ -224,6 +224,10 @@ class CMapObjGroup {
     /* 01A6 */ uint16_t m_vertexMax;
     /* 01A8 */ TSExplicitList<CMapObjOccluder, offsetof(CMapObjOccluder, m_link)> m_occluderList;
     /* 01B4 */ TSLink<CMapObjGroup> m_asyncLoadLink;
+    // SXC: arrays we own where the file's layout isn't the one in memory (CreateDataPointers): a 3.3.5 MOPY widened
+    // to SMOPoly, and every group's batches (SMOBatch). Freed in Clear.
+    SMOPoly* m_sxcPolys = nullptr;
+    SMOBatch* m_sxcBatches = nullptr;
 
     CMapObjGroup();
     ~CMapObjGroup();

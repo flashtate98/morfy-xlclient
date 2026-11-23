@@ -97,7 +97,8 @@ int32_t CMapObjDef::GetGroundType(uint32_t groupNum, uint16_t faceIndex) {
     if (group && faceIndex < group->m_polyListSize) {
         SMOPoly* poly = &group->m_polyList[faceIndex];
 
-        if (poly) {
+        // SXC: a collision-only face (no material, 0xFFFF since SMOPoly widened) indexed past the list
+        if (poly && poly->m_materialId < static_cast<uint32_t>(this->m_owner->m_materialsCount)) {
             return this->m_owner->m_materialList[poly->m_materialId].m_groundType;
         }
     }

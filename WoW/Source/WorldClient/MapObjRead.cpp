@@ -4,6 +4,7 @@
 #include "WoW/Common/AaBsp.h"
 #include "Engine/Source/Storm/H/storm.h"
 #include "Engine/Source/ShaderEffect/ShaderEffect.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include "WoW/Source/WorldClient/Types.h"
@@ -179,7 +180,7 @@ static const uint32_t* ExtraTextureNames(const CMapObj* mapObj, uint32_t materia
 
 // VERIFY: 4e3ee2fd auto
 // OFFSET: 0x007D7710
-void CMapObj::CreateMaterial(uint8_t texture) {
+void CMapObj::CreateMaterial(uint16_t texture) {
     SMOMaterial& material = this->m_materialList[texture];
 
     if (material.Textures()[0]) {
@@ -522,8 +523,29 @@ void CMapObjGroup::CreateOptionalDataPointers(SIffChunk* dataChunk) {
 // OFFSET: 0x007D7F50
 void CMapObjGroup::CreateDataPointers(SIffChunk* dataChunk) {
     SIffChunk* chunk = dataChunk;
-    this->m_polyList = reinterpret_cast<SMOPoly*>(&chunk->m_data);
-    this->m_polyListSize = chunk->m_size >> 1;
+
+    // SXC: faces as SMOPoly (16-bit flags and material id): retail's MPY2 (Retail::PrepareWmoGroup keeps it) is that
+    // layout and used in place; a 3.3.5 MOPY is widened into an array we own, its 0xFF (no material) as 0xFFFF.
+    delete[] this->m_sxcPolys;
+    this->m_sxcPolys = nullptr;
+
+    if (chunk->m_token == 0x4D505932) {   // 'MPY2'
+        this->m_polyList = reinterpret_cast<SMOPoly*>(&chunk->m_data);
+        this->m_polyListSize = chunk->m_size >> 2;
+    } else {
+        const uint8_t* mopy = reinterpret_cast<const uint8_t*>(&chunk->m_data);
+        const uint32_t count = chunk->m_size >> 1;
+        this->m_sxcPolys = new SMOPoly[count ? count : 1];
+
+        for (uint32_t i = 0; i < count; i++) {
+            this->m_sxcPolys[i].m_flags = mopy[2 * i];
+            this->m_sxcPolys[i].m_flagsHigh = 0;
+            this->m_sxcPolys[i].m_materialId = mopy[2 * i + 1] == 0xFF ? SMOPoly::kNoMaterial : mopy[2 * i + 1];
+        }
+
+        this->m_polyList = this->m_sxcPolys;
+        this->m_polyListSize = count;
+    }
 
     chunk = reinterpret_cast<SIffChunk*>(reinterpret_cast<uint8_t*>(&chunk->m_data) + chunk->m_size);
     this->m_indices = reinterpret_cast<uint16_t*>(&chunk->m_data);
@@ -542,8 +564,50 @@ void CMapObjGroup::CreateDataPointers(SIffChunk* dataChunk) {
     this->m_textureVertexListCount = chunk->m_size >> 3;
 
     chunk = reinterpret_cast<SIffChunk*>(reinterpret_cast<uint8_t*>(&chunk->m_data) + chunk->m_size);
-    this->m_batchList = reinterpret_cast<SMOBatch*>(&chunk->m_data);
-    this->m_batchListCount = chunk->m_size / sizeof(SMOBatch);
+
+    // SXC: batches copied into SMOBatch (a 16-bit material). A batch with flag 0x2 has its material at bytes 10-11,
+    // where 3.3.5 keeps the box's top z: its box comes from its vertices, as Retail::PrepareWmoGroup computes the others.
+    {
+        const SMOBatchFile* file = reinterpret_cast<const SMOBatchFile*>(&chunk->m_data);
+        const uint32_t count = chunk->m_size / sizeof(SMOBatchFile);
+        delete[] this->m_sxcBatches;
+        this->m_sxcBatches = new SMOBatch[count ? count : 1];
+
+        for (uint32_t i = 0; i < count; i++) {
+            const SMOBatchFile& in = file[i];
+            SMOBatch& out = this->m_sxcBatches[i];
+            int16_t box[6] = { in.m_box[0], in.m_box[1], in.m_box[2], in.m_box[3], in.m_box[4], in.m_box[5] };
+
+            if (in.LargeMaterial()) {
+                float lo[3] = { INFINITY, INFINITY, INFINITY };
+                float hi[3] = { -INFINITY, -INFINITY, -INFINITY };
+
+                for (uint32_t v = in.m_vertexStart; v <= in.m_vertexEnd && v < static_cast<uint32_t>(this->m_vertexListCount); v++) {
+                    const C3Vector& p = this->m_vertexList[v];
+                    lo[0] = std::min(lo[0], p.x); lo[1] = std::min(lo[1], p.y); lo[2] = std::min(lo[2], p.z);
+                    hi[0] = std::max(hi[0], p.x); hi[1] = std::max(hi[1], p.y); hi[2] = std::max(hi[2], p.z);
+                }
+
+                for (int k = 0; k < 3; k++) {
+                    const bool any = lo[k] <= hi[k];
+                    box[k] = static_cast<int16_t>(any ? std::max(-32768.0f, std::floor(lo[k])) : 0.0f);
+                    box[k + 3] = static_cast<int16_t>(any ? std::min(32767.0f, std::ceil(hi[k])) : 0.0f);
+                }
+            }
+
+            out.m_bx = box[0]; out.m_by = box[1]; out.m_bz = box[2];
+            out.m_tx = box[3]; out.m_ty = box[4]; out.m_tz = box[5];
+            out.m_indexStart = in.m_indexStart;
+            out.m_indexCount = in.m_indexCount;
+            out.m_vertexStart = in.m_vertexStart;
+            out.m_vertexEnd = in.m_vertexEnd;
+            out.m_flags = in.m_flags & ~SMOBatchFile::kLargeMaterial;
+            out.m_material = in.Material();
+        }
+
+        this->m_batchList = this->m_sxcBatches;
+        this->m_batchListCount = count;
+    }
 
     this->CreateOptionalDataPointers(reinterpret_cast<SIffChunk*>(reinterpret_cast<uint8_t*>(&chunk->m_data) + chunk->m_size));
 }
@@ -723,7 +787,7 @@ void CMapObjGroup::Create() {
     CMapObj* mapObj = this->m_parent;
 
     for (uint32_t i = 0; i < static_cast<uint32_t>(this->m_batchListCount); i++) {
-        mapObj->CreateMaterial(this->m_batchList[i].m_texture);
+        mapObj->CreateMaterial(this->m_batchList[i].m_material);
     }
 
     this->m_unkLoadedFlag = (this->m_unkLoadedFlag & ~0x2) | 0x1;
@@ -754,7 +818,7 @@ void CMapObjGroup::Create() {
     for (uint32_t i = 0; i < batchCount; i++) {
         SMOBatch& batch = this->m_batchList[i];
 
-        if (mapObj->m_materialList[batch.m_texture].m_blendMode) {
+        if (mapObj->m_materialList[batch.m_material].m_blendMode) {
             this->m_unkLoadedFlag &= ~0x4;
             break;
         }
@@ -780,7 +844,7 @@ void CMapObjGroup::Create() {
 
     for (uint32_t i = 0; i < batchCount; i++) {
         // SXC: Cataclysm's two-layer shaders read the second colour and UV set too (6 alone in the original)
-        if (MapObjCata::SecondVertexSet(mapObj->m_materialList[this->m_batchList[i].m_texture].m_shader)) {
+        if (MapObjCata::SecondVertexSet(mapObj->m_materialList[this->m_batchList[i].m_material].m_shader)) {
             this->m_unkLoadedFlag |= 0x8;
             return;
         }

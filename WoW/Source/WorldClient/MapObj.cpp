@@ -1175,7 +1175,7 @@ void CMapObj::UnifiedRender(CMapObjGroup* group, uint32_t index) {
         }
 
         batch.m_flags |= 0xF0;
-        SMOMaterial& material = this->m_materialList[batch.m_texture];
+        SMOMaterial& material = this->m_materialList[batch.m_material];
         CTexture* texture = material.Textures()[0];
         CGxTex* gxTex0 = TextureGetGxTex(texture, 0, nullptr);
 
@@ -1485,7 +1485,10 @@ namespace {
         static const char* const kOrder[] = { "YPOM", "IVOM", "TVOM", "RNOM", "VTOM", "ABOM" };
 
         for (const char* tag : kOrder) {
-            if (at + 8 > end || std::memcmp(at, tag, 4) != 0) {
+            // The faces: MOPY, or retail's MPY2 (16-bit flags and materials, kept by the preparer).
+            const bool faces = tag == kOrder[0] && at + 8 <= end && std::memcmp(at, "2YPM", 4) == 0;
+
+            if (at + 8 > end || (!faces && std::memcmp(at, tag, 4) != 0)) {
                 return false;
             }
 
@@ -1496,8 +1499,8 @@ namespace {
             }
 
             if (tag == kOrder[5]) {
-                for (uint32_t b = 0; b + 24 <= chunk; b += 24) {
-                    if (at[8 + b + 23] >= materials) {
+                for (uint32_t b = 0; b + sizeof(SMOBatchFile) <= chunk; b += sizeof(SMOBatchFile)) {
+                    if (reinterpret_cast<const SMOBatchFile*>(at + 8 + b)->Material() >= materials) {
                         return false;
                     }
                 }
@@ -1833,7 +1836,7 @@ void CMapObj::ExteriorRender(CMapObjGroup* group, uint32_t index) {
         }
 
         batch.m_flags |= 0xF0;
-        SMOMaterial& material = this->m_materialList[batch.m_texture];
+        SMOMaterial& material = this->m_materialList[batch.m_material];
         CTexture* texture = material.Textures()[0];
         CGxTex* gxTex0 = TextureGetGxTex(texture, 0, nullptr);
 
@@ -1952,7 +1955,7 @@ void CMapObj::InteriorRender(CMapObjGroup* group, uint32_t index) {
         }
 
         batch.m_flags |= 0xF0;
-        SMOMaterial& material = this->m_materialList[batch.m_texture];
+        SMOMaterial& material = this->m_materialList[batch.m_material];
         CTexture* texture = material.Textures()[0];
         CGxTex* gxTex0 = TextureGetGxTex(texture, 0, nullptr);
 
@@ -3744,7 +3747,7 @@ void CMapObj::RenderMapObjGroupsShadowMap(void* groups, uint32_t count, void* gr
 
         for (int32_t j = 0; j < group->m_batchListCount; j++) {
             SMOBatch& smoBatch = group->m_batchList[j];
-            SMOMaterial& material = mapObj->m_materialList[smoBatch.m_texture];
+            SMOMaterial& material = mapObj->m_materialList[smoBatch.m_material];
             CGxTex* gxTex = TextureGetGxTex(material.Textures()[0], 0, nullptr);
 
             if (!gxTex) {
@@ -3834,7 +3837,7 @@ void CMapObj::RenderMapObjGroupsColor(CMapObjGroup** groups, uint32_t count, C44
 
         for (int32_t j = 0; j < group->m_batchListCount; j++) {
             SMOBatch& smoBatch = group->m_batchList[j];
-            CGxTex* gxTex = TextureGetGxTex(mapObj->m_materialList[smoBatch.m_texture].Textures()[0], 0, nullptr);
+            CGxTex* gxTex = TextureGetGxTex(mapObj->m_materialList[smoBatch.m_material].Textures()[0], 0, nullptr);
 
             if (!gxTex) {
                 continue;
@@ -4065,7 +4068,7 @@ void CMapObj::RenderGroupColorTex(CMapObjGroup* group, uint32_t index) {
         }
 
         batch->m_flags |= 0xF0;
-        SMOMaterial& material = this->m_materialList[batch->m_texture];
+        SMOMaterial& material = this->m_materialList[batch->m_material];
         CGxTex* gxTex = TextureGetGxTex(material.Textures()[0], 1, nullptr);
         GxTexSetWrap(gxTex, static_cast<EGxTexWrapMode>((material.m_flags & 0x40) == 0), static_cast<EGxTexWrapMode>((material.m_flags & 0x80) == 0));
         g_theGxDevicePtr->RsSet(GxRs_Texture0, gxTex);

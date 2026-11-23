@@ -1087,7 +1087,8 @@ namespace {
         const auto cover = [&](int32_t t, int32_t c[6]) {
             const SMOPoly& poly = group->m_polyList[t];
 
-            if (poly.m_materialId == 0xFF || (obj->m_materialList && obj->m_materialList[poly.m_materialId].m_blendMode >= 2)) {
+            if (poly.m_materialId == SMOPoly::kNoMaterial || poly.m_materialId >= static_cast<uint32_t>(obj->m_materialsCount) ||
+                (obj->m_materialList && obj->m_materialList[poly.m_materialId].m_blendMode >= 2)) {
                 return false;
             }
 

@@ -203,7 +203,7 @@ namespace {
                 const uint32_t faces = static_cast<uint32_t>(group->m_polyListSize);
 
                 for (uint32_t f = 0; f < faces && 3 * f + 2 < static_cast<uint32_t>(group->m_indicesCount); f++) {
-                    if (group->m_polyList[f].m_materialId == 0xFF) continue;
+                    if (group->m_polyList[f].m_materialId == SMOPoly::kNoMaterial) continue;
 
                     const uint16_t* i = &group->m_indices[3 * f];
                     const uint32_t n = static_cast<uint32_t>(group->m_vertexListCount);
@@ -233,8 +233,9 @@ namespace {
             static_cast<uint32_t>(group->m_flags), (group->m_flags & 0x2000) ? "interior" : (group->m_flags & 0x8) ? "exterior" : "neither");
 
         const SMOPoly& poly = group->m_polyList[face];
-        Line(out, "triangle %u (%s), MOPY flags 0x%02x, material %u", face,
-            drawn ? "the nearest drawn one" : g_drawnFaces ? "collision; no drawn one on the ray" : "collision", poly.m_flags, poly.m_materialId);
+        Line(out, "triangle %u (%s), face flags 0x%04x, material %u of %d", face,
+            drawn ? "the nearest drawn one" : g_drawnFaces ? "collision; no drawn one on the ray" : "collision",
+            poly.m_flags | (poly.m_flagsHigh << 8), poly.m_materialId, mapObj->m_materialsCount);
 
         const uint32_t index = static_cast<uint32_t>(face) * 3;
 
@@ -244,7 +245,7 @@ namespace {
             if (index >= batch.m_indexStart && index < batch.m_indexStart + batch.m_indexCount) {
                 const char* kind = i < group->m_transparencyBatchesCount ? "transition"
                     : i < group->m_transparencyBatchesCount + group->m_intBatchCount ? "interior" : "exterior";
-                Line(out, "batch %d (%s), vertices %u-%u", i, kind, batch.m_vertexStart, batch.m_vertexEnd);
+                Line(out, "batch %d (%s), vertices %u-%u, material %u", i, kind, batch.m_vertexStart, batch.m_vertexEnd, batch.m_material);
                 break;
             }
         }
@@ -321,13 +322,13 @@ namespace {
             for (int32_t i = 0; lod && lod != group && i < lod->m_batchListCount; i++) {
                 const SMOBatch& batch = lod->m_batchList[i];
                 Line(out, "  lod batch %d: indices %u+%u, vertices %u-%u, material %u", i, batch.m_indexStart, batch.m_indexCount,
-                     batch.m_vertexStart, batch.m_vertexEnd, batch.m_texture);
+                     batch.m_vertexStart, batch.m_vertexEnd, batch.m_material);
 
-                if (batch.m_texture >= mapObj->m_materialsCount) {
+                if (batch.m_material >= mapObj->m_materialsCount) {
                     continue;
                 }
 
-                SMOMaterial& material = mapObj->m_materialList[batch.m_texture];
+                SMOMaterial& material = mapObj->m_materialList[batch.m_material];
                 const MapObjCata::ShaderNote note = MapObjCata::Note(material);
                 Line(out, "    shader %u (drawn %u), blend %u, flags 0x%x", note.known ? note.retail : material.m_shader,
                      MapObjCata::OurShaderId(material, material.m_shader), material.m_blendMode, material.m_flags);

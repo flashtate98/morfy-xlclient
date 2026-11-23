@@ -315,14 +315,16 @@ void LiquidSoundQuery::VisitSpan(int32_t x0, int32_t x1, int32_t y) {
 
 // OFFSET: 0x007C6C30
 void BspQuery_Segment::operator()(uint16_t face) {
-    uint16_t polyBits = *reinterpret_cast<const uint16_t*>(&this->m_faces[face]);
+    // SXC: the low flag byte, as the digest path below; read as 16 bits from MOPY this took the material id into the
+    // ignore test, from SMOPoly it would take retail's high flags against the 0x100 / 0x200 ignore masks.
+    uint16_t polyBits = this->m_faces[face].m_flags;
 
     if (this->m_faceIgnoreFlags & polyBits) {
         return;
     }
 
-    uint8_t materialId = this->m_faces[face].m_materialId;
-    uint16_t ignoreMask = (materialId == 0xFF || !this->m_materials[materialId].m_blendMode) ? 0x200 : 0x100;
+    uint16_t materialId = this->m_faces[face].m_materialId;
+    uint16_t ignoreMask = (materialId == SMOPoly::kNoMaterial || !this->m_materials[materialId].m_blendMode) ? 0x200 : 0x100;
 
     if (this->m_faceIgnoreFlags & ignoreMask) {
         return;
@@ -450,7 +452,7 @@ bool BspQuery_Segment::GetFaceIndicesUsingCache(const CAaBsp& aaBsp, const CAaBs
             continue;
         }
 
-        uint16_t ignoreMask = (poly.m_materialId == 0xFF || !this->m_materials[poly.m_materialId].m_blendMode) ? 0x200 : 0x100;
+        uint16_t ignoreMask = (poly.m_materialId == SMOPoly::kNoMaterial || !this->m_materials[poly.m_materialId].m_blendMode) ? 0x200 : 0x100;
 
         if (ignore & ignoreMask) {
             continue;
@@ -1537,6 +1539,12 @@ void CMapObjGroup::Clear() {
     }
 
     this->InitPtrs();
+
+    // SXC: the widened faces and the batches (CreateDataPointers)
+    delete[] this->m_sxcPolys;
+    this->m_sxcPolys = nullptr;
+    delete[] this->m_sxcBatches;
+    this->m_sxcBatches = nullptr;
 
     if (this->m_filePtr) {
         if (freeFile) {

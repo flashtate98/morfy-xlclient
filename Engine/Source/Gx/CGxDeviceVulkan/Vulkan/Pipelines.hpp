@@ -102,6 +102,10 @@ namespace gxvk::vk::pipelines
     {
         constexpr uint32_t kShaderMask = 0x1Fu, kLit = 1u << 5, kShadowShift = 6, kSecondSet = 1u << 8, kThirdTexture = 1u << 9;
         constexpr uint32_t kAlphaKey = 1u << 10;
+        /// An alpha-blended material (mode 2) in a transition batch: which of its two passes (1 the exterior light,
+        /// premultiplied over; 2 the interior light, added). The stock passes (blends 9, 7) drew it opaque.
+        constexpr uint32_t kTransitionShift = 11, kTransitionExterior = 1u << kTransitionShift, kTransitionInterior = 2u << kTransitionShift;
+        inline uint32_t TransitionPass(uint32_t o) { return (o >> kTransitionShift) & 3u; }
         inline uint32_t Shader(uint32_t o) { return o & kShaderMask; }
         inline uint32_t ShadowMode(uint32_t o) { return (o >> kShadowShift) & 3u; }
         /// The samplers the pixel module declares: the material's textures (0, 1, 2), the stock shadow

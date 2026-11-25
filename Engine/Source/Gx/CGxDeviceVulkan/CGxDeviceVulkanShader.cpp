@@ -556,6 +556,14 @@ uint32_t CGxDeviceVulkan::IShaderPrograms(pipelines::Draw& draw) {
             // with blend modes 9 and 7 whatever the material's (Kul Tiras' roots kept their background there).
             draw.wmoOptions = wmoShader | ((n & 1u) ? wmo::kLit : 0u) | ((m % 4u) << wmo::kShadowShift) |
                               (wmoBlend == GxBlend_AlphaKey ? wmo::kAlphaKey : 0u);
+            // An alpha-blended material in a transition batch (retail's decals, the Kul Tiras prison's water stains,
+            // Seyri 2026-11-25): the stock passes (9: the exterior light x the vertex alpha, opaque; 7: the interior
+            // light x the rest, added) drew it solid. Premultiplied over (12), then added (10), the shader weighting
+            // both by the texture's alpha: the decal over the wall, both lights mixed. TODO: other blend modes there.
+            if (wmoBlend == GxBlend_Alpha && (draw.blend == 9 || draw.blend == 7)) {
+                draw.wmoOptions |= draw.blend == 9 ? wmo::kTransitionExterior : wmo::kTransitionInterior;
+                draw.blend = draw.blend == 9 ? 12 : 10;
+            }
             draw.vertexRows = pipelines::kVertexRowsLarge;
             // The group's extra vertex data (Vulkan/WmoExtra): where it starts, and whether it has any, in the
             // push block's first column (Wmo.vert; translated pairs leave xform alone after this).

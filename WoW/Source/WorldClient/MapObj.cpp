@@ -50,6 +50,7 @@
 #include "WoW/Source/WorldClient/Map.h"
 #include "WoW/Source/WorldClient/MapChunk.h"
 #include "WoW/Source/WorldClient/MapDoodadDef.h"
+#include "WoW/Source/WorldClient/WorldLightingConstants.h"
 #include "WoW/Source/WorldClient/MapLight.h"
 #include "WoW/Source/WorldClient/MapObjDef.h"
 #include "WoW/Source/WorldClient/MapObjGroup.h"
@@ -3162,6 +3163,40 @@ static SXC::Settings::Bool& FixDoodadGroups() {
     return s_setting;
 }
 
+static SXC::Settings::Bool& DoodadLightFromFloor() {
+    static SXC::Settings::Bool s_setting("Wmo", "DoodadLightFromFloor", true, "WMOs: unlit doodads lit from the floor",
+        "Retail WMOs (Battle for Azeroth on) give many interior doodads a colour that isn't their light, which 3.3.5 takes as "
+        "their light (diffuse and ambient), so they draw black: (0, 0, 0) with alpha 255, no colour of their own (5,130 in "
+        "patch-V; stock never writes it), and an alpha below 255, an index of one of the WMO's lights used instead of the "
+        "colour (2,775; often a dark colour, the doodad far outside that light's reach). On: such a doodad takes its light "
+        "from the baked vertex colours of the floor below it, as 3.3.5 lights units in interiors; mid grey where no floor is "
+        "found. Takes effect for WMOs loaded afterwards.");
+    return s_setting;
+}
+
+// SXC: an interior doodad's light where its MODD colour isn't one (see DoodadLightFromFloor). TODO (parity): the
+// light an alpha below 255 names (MOLT; wowdev MODD: its colour by distance and intensity replaces the RGB) on top,
+// once the WMO's lights are our point lights (kb: modern-wmos); 3.3.5 ignores the alpha.
+static void LightUnlitDoodad(CMapDoodadDef* mapDoodadDef, const SMODoodadDef* doodadDef, CMapObjDef* mapObjDef, uint32_t groupNum) {
+    const CImVector& c = doodadDef->m_color;
+    const bool unlit = !c.r && !c.g && !c.b && c.a == 0xFF;
+    const bool lightIndex = c.a != 0xFF;
+    if (!(unlit || lightIndex) || !DoodadLightFromFloor().Get()) {
+        return;
+    }
+
+    if (mapDoodadDef->QueryInteriorLighting(mapObjDef, static_cast<int32_t>(groupNum), nullptr, nullptr)) {
+        return;
+    }
+
+    CImVector grey;
+    grey.r = grey.g = grey.b = 0x7F;
+    grey.a = 0xFF;
+    CImVector limit;
+    *reinterpret_cast<uint32_t*>(&limit) = MIN_INTERIOR_DIRCOLOR;
+    mapDoodadDef->AdjustLightmap(&grey, &mapDoodadDef->m_m2DiffuseColor, limit, &mapDoodadDef->m_m2AmbientColor, MAX_AMBIENT);
+}
+
 static CMapObjDefGroup* DoodadHolder(CMapObj* mapObj, CMapObjDef* mapObjDef, uint32_t listing, uint16_t doodadRef, const C3Vector& pos) {
     auto gap = [&pos](const CAaBox& box) {
         const float dx = std::max({ box.b.x - pos.x, 0.0f, pos.x - box.t.x });
@@ -3258,6 +3293,7 @@ void CMapObj::CreateRefs(CMapObj* mapObj, CMapObjGroup* mapObjGroup, CMapObjDef*
             mapDoodadDef->m_flags = static_cast<MapObjFlag>((mapDoodadDef->m_flags & ~0x2) | 0x4);
         } else {
             mapDoodadDef->m_flags = static_cast<MapObjFlag>(mapDoodadDef->m_flags | 0x2);
+            LightUnlitDoodad(mapDoodadDef, doodadDef, mapObjDef, mapObjDefGroup->m_groupNum);
         }
     }
 

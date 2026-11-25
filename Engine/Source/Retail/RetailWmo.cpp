@@ -115,12 +115,13 @@ std::string ArchiveName(std::string path) {
 // Chunks of retail roots and groups 3.3.5 has no use for yet, named so the log says what isn't drawn.
 // TODO(modern-wmos): MNLD/MNLR dynamic lights (our point lights), MAVG/MAVD/MAVR ambient volumes, MOLV,
 // MFED, MGI2, MDDI/MDDL, MOUV (UV animation), MOMX, MOPE, MPVD/MBVD and their group refs, MOBS, MDAL,
-// MOGX/MOQG (query faces), MOLP/MOLS/MLSS/MLSP/MLSK (light points and shadows), MOTA, MFVR, MOP2.
+// MOLP/MOLS/MLSS/MLSP/MLSK (light points and shadows), MOTA, MFVR, MOP2.
 const std::set<uint32_t> kRootCarried = {Tag("MVER"), Tag("MOHD"), Tag("MOTX"), Tag("MOMT"), Tag("MOGN"), Tag("MOGI"), Tag("MOSB"),
     Tag("MOSI"), Tag("MOPV"), Tag("MOPT"), Tag("MOPR"), Tag("MOVV"), Tag("MOVB"), Tag("MOLT"), Tag("MODS"), Tag("MODN"), Tag("MODI"),
     Tag("MODD"), Tag("MFOG"), Tag("MCVP"), Tag("GFID")};
 const std::set<uint32_t> kGroupCarried = {Tag("MOPY"), Tag("MPY2"), Tag("MOVI"), Tag("MOVX"), Tag("MOVT"), Tag("MONR"), Tag("MOTV"),
-    Tag("MOBA"), Tag("MOLR"), Tag("MODR"), Tag("MOBN"), Tag("MOBR"), Tag("MOCV"), Tag("MLIQ"), Tag("MORI"), Tag("MORB")};
+    Tag("MOBA"), Tag("MOLR"), Tag("MODR"), Tag("MOBN"), Tag("MOBR"), Tag("MOCV"), Tag("MLIQ"), Tag("MORI"), Tag("MORB"), Tag("MOGX"),
+    Tag("MOQG")};
 
 void NoteLeftOut(const std::vector<Chunk>& chunks, const std::set<uint32_t>& carried, std::vector<std::string>& notes) {
     std::set<std::string> left;
@@ -417,6 +418,9 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
         w.Copy(Find(chunks, Tag("MORI")), Tag("MORI"));
         w.Copy(Find(chunks, Tag("MORB")), Tag("MORB"));
     }
+    // The second UV set by the chunk, not the flag: retail groups carry their MOTVs without flags 0x2000000 /
+    // 0x40000000 (the casino's group 27, flags 0x83002805, has four), and 3.3.5 reads the second by the flag.
+    if (Find(chunks, Tag("MOTV"), 1)) flags |= kHasUv2;
     if (keep(kHasUv2, Find(chunks, Tag("MOTV"), 1) != nullptr)) w.Copy(Find(chunks, Tag("MOTV"), 1), Tag("MOTV"));
     if (keep(kHasColors2, colors2 != nullptr)) w.Copy(colors2, Tag("MOCV"));
 
@@ -424,9 +428,20 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
     // optional chunks by flag and stops, so these are never seen there. The third UV set (shaders 18, 20,
     // 23) as SXT3, the fourth (23's fourth layer) as SXT4, Dragonflight's MOC2 (23's weights) as SXC2;
     // CMapObjGroup::Create hands them to SXC::Wmo.
-    if ((U32(mogp->data + 8) & kHasUv3) && Find(chunks, Tag("MOTV"), 2)) w.Copy(Find(chunks, Tag("MOTV"), 2), Tag("SXT3"));
+    // (By the chunk alone: with the flag only, 23's third layer had no UVs and drew one texel, a flat grey.)
+    if (const Chunk* motv3 = Find(chunks, Tag("MOTV"), 2)) w.Copy(motv3, Tag("SXT3"));
     if (const Chunk* motv4 = Find(chunks, Tag("MOTV"), 3)) w.Copy(motv4, Tag("SXT4"));
     if (const Chunk* moc2 = Find(chunks, Tag("MOC2"))) w.Copy(moc2, Tag("SXC2"));
+    // Query faces (Dragonflight on): an invisible skin of faces with MPY2 flag 0x100, a block from MOGX's first value
+    // on, each with its ground type in MOQG (face - start). As SXQG: the start, then the ground types; the footstep
+    // lookup reads them (CMapObjDef::SxcQueryGroundType).
+    const Chunk* mogx = Find(chunks, Tag("MOGX"));
+    const Chunk* moqg = Find(chunks, Tag("MOQG"));
+    if (mogx && mogx->size >= 4 && moqg && moqg->size >= 4) {
+        std::vector<uint8_t> query(mogx->data, mogx->data + 4);
+        query.insert(query.end(), moqg->data, moqg->data + (moqg->size & ~size_t(3)));
+        w.Chunk(Tag("SXQG"), query);
+    }
     Put32(header.data() + 8, flags);
 
     group.bytes.clear();

@@ -1545,6 +1545,8 @@ void CMapObjGroup::Clear() {
     this->m_sxcPolys = nullptr;
     delete[] this->m_sxcBatches;
     this->m_sxcBatches = nullptr;
+    this->m_sxcQueryTypes = nullptr;   // (in the file, freed below)
+    this->m_sxcQueryCount = 0;
 
     if (this->m_filePtr) {
         if (freeFile) {

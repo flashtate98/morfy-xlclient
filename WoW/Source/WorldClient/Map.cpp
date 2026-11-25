@@ -3822,7 +3822,14 @@ void CMap::LinkStaticEntitySingle2(CMapStaticEntity* entity) {
     }
 
     if (isEntity) {
-        static_cast<CMapEntity*>(entity)->m_groundType = groundHit[index].def->GetGroundType(groundHit[index].group->m_groupNum, groundHit[index].faceIndex);
+        // SXC: a retail query face over the ground (its own sound) first, else the ground face's material
+        int32_t groundType = -1;
+
+        if (!groundHit[index].def->SxcQueryGroundType(groundHit[index].group->m_groupNum, entity->m_position, &groundType)) {
+            groundType = groundHit[index].def->GetGroundType(groundHit[index].group->m_groupNum, groundHit[index].faceIndex);
+        }
+
+        static_cast<CMapEntity*>(entity)->m_groundType = groundType;
     }
 
     entity->m_flags = static_cast<MapObjFlag>(entity->m_flags | MAPOBJ_FLAG_IN_MAPOBJ);

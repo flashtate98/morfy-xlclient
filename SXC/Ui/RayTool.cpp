@@ -238,6 +238,11 @@ namespace {
             drawn ? "the nearest drawn one" : g_drawnFaces ? "collision; no drawn one on the ray" : "collision",
             poly.m_flags | (poly.m_flagsHigh << 8), poly.m_materialId, mapObj->m_materialsCount);
 
+        // A retail query face (flag 0x100): its own ground type (MOQG), what footsteps play over it.
+        if ((poly.m_flagsHigh & 0x1) && group->m_sxcQueryTypes && face >= group->m_sxcQueryStart && face - group->m_sxcQueryStart < group->m_sxcQueryCount) {
+            Line(out, "query face: ground type %u (TerrainType)", group->m_sxcQueryTypes[face - group->m_sxcQueryStart]);
+        }
+
         const uint32_t index = static_cast<uint32_t>(face) * 3;
 
         for (int32_t i = 0; i < group->m_batchListCount; i++) {

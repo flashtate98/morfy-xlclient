@@ -235,6 +235,11 @@ class CMapObjGroup {
     uint32_t m_sxcFlags2 = 0;
     int32_t m_sxcSplitIndex = -1;
     int32_t m_sxcNextSplitChild = -1;
+    // SXC: retail's query faces (MPY2 flag 0x100, from m_sxcQueryStart on) and their ground types, from the file
+    // (Retail::PrepareWmoGroup's SXQG: MOGX's start, MOQG); read by CMapObjDef::SxcQueryGroundType.
+    uint32_t m_sxcQueryStart = 0;
+    const uint32_t* m_sxcQueryTypes = nullptr;
+    uint32_t m_sxcQueryCount = 0;
 
     CMapObjGroup();
     ~CMapObjGroup();

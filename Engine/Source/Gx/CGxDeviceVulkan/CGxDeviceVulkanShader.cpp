@@ -559,8 +559,10 @@ uint32_t CGxDeviceVulkan::IShaderPrograms(pipelines::Draw& draw) {
             draw.vertexRows = pipelines::kVertexRowsLarge;
             // The group's extra vertex data (Vulkan/WmoExtra): where it starts, and whether it has any, in the
             // push block's first column (Wmo.vert; translated pairs leave xform alone after this).
+            // Only the shaders that read it upload it (18, 20, 23: Wmo.vert's hasExtra).
             uint32_t extraIndex = 0;
-            const bool extra = gxvk::vk::wmoextra::Offset(wmoGroup, extraIndex);
+            const bool reads = wmoShader == 18 || wmoShader == 20 || wmoShader == 23;
+            const bool extra = reads && gxvk::vk::wmoextra::Offset(wmoGroup, extraIndex);
             draw.xform[0] = static_cast<float>(extraIndex);
             draw.xform[1] = extra ? 1.0f : 0.0f;
 

@@ -763,6 +763,8 @@ void CMapObjGroup::Create() {
         const float* uv4 = nullptr;
         const uint32_t* weights = nullptr;
         uint32_t uv3Count = 0, uv4Count = 0, weightCount = 0;
+        this->m_sxcQueryTypes = nullptr;
+        this->m_sxcQueryCount = 0;
 
         while (at + 8 <= end) {
             const uint32_t token = *reinterpret_cast<const uint32_t*>(at);
@@ -781,6 +783,10 @@ void CMapObjGroup::Create() {
             } else if (token == 0x53584332) {   // 'SXC2'
                 weights = reinterpret_cast<const uint32_t*>(at + 8);
                 weightCount = size / 4;
+            } else if (token == 0x53585147 && size >= 8) {   // 'SXQG': query faces' start, their ground types
+                this->m_sxcQueryStart = *reinterpret_cast<const uint32_t*>(at + 8);
+                this->m_sxcQueryTypes = reinterpret_cast<const uint32_t*>(at + 12);
+                this->m_sxcQueryCount = (size - 4) / 4;
             }
 
             at += 8 + size;

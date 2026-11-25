@@ -415,7 +415,8 @@ void main()
     {
         // Dragonflight's 23: OUR RECONSTRUCTION, after wow.export's MapObjDFShader (retail's program isn't in
         // any file we can name; kb: our-shaders). Four layers (texture_2, texture_3, color_3, flags_3 on the
-        // four UV sets) weighted by MOC2 (bytes 2, 1, 0; the fourth takes the rest) times each layer's height
+        // four UV sets) weighted by MOC2 (bytes 2, 1, 0 as wow.export reads them, the fourth takes the rest; Seyri
+        // 2026-11-25: 0, 1, 2 put the casino's metal parts on stucco) times each layer's height
         // (the alpha of runTimeData[0..3], its _s map), blended as retail's terrain: the highest wins with a
         // soft edge. MOC2's alpha darkens. texture_1 is a stand-in for older clients and isn't read.
         // The layers and heights the material has (MapObjCata::LayerMask in pc.xform[0].z): an empty layer gets no

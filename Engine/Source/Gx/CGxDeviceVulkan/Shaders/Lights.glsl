@@ -95,6 +95,32 @@ float LightShadow(Light l, vec3 p, vec3 n, float d)
     return lit * 0.25;
 }
 
+// How much of a light reaches distance `d` (`d2` its square), before the surface's angle, the cone and shadow. Ours
+// (a falloff power >= 0): WXL's ~1 yd source, 1 / (0.7 s + 0.03 s^2) on s = sqrt(d^2 + 1), windowed to 0 at the
+// radius. Retail's (a WMO's MNLD lights; the falloff -(1 + start / radius)): full to the attenuation start, then a
+// smooth fade to nothing at the radius, no source curve (fires lit the doodads around them too weakly with ours,
+// Seyri 2026-11-26). Water.frag and FogLights.comp keep copies.
+float LightsFalloff(Light l, float d, float d2)
+{
+    float t = clamp(d * l.posInvRadius.w, 0.0, 1.0);
+
+    if (l.colorFalloff.w < 0.0)
+    {
+        float start = min(-l.colorFalloff.w - 1.0, 0.999);
+        return 1.0 - smoothstep(start, 1.0, t);
+    }
+
+    float window = (1.0 - t * t) * (1.0 - t * t);
+
+    if (window <= 0.0)
+    {
+        return 0.0;
+    }
+
+    float s = sqrt(d2 + 1.0);
+    return pow(window, max(l.colorFalloff.w, 0.01)) / ((0.7 + 0.03 * s) * s);
+}
+
 // The first entry of a world point's cell (clamped to the grid: a light past its radius adds nothing).
 int LightCellFirst(vec2 xy)
 {
@@ -146,20 +172,17 @@ vec3 LightsAt(vec3 p, vec3 n, out int count)
         vec3 toLight = l.posInvRadius.xyz - p;
         float d2 = dot(toLight, toLight);
         float d = sqrt(d2);
-        float t = clamp(d * l.posInvRadius.w, 0.0, 1.0);
-        float window = (1.0 - t * t) * (1.0 - t * t);
+        float window = LightsFalloff(l, d, d2);
 
         if (window <= 0.0)
         {
             continue;
         }
 
-        window = pow(window, max(l.colorFalloff.w, 0.01));
         vec3 dir = toLight * inversesqrt(max(d2, 1e-8));
         float lambert = clamp((dot(n, dir) + 0.5) * (1.0 / 1.5), 0.0, 1.0);
         float spot = clamp((dot(-dir, l.spotDirCos.xyz) - l.spotDirCos.w) * l.extra.x, 0.0, 1.0);
-        float s = sqrt(d2 + 1.0);
-        float strength = window * lambert * spot / ((0.7 + 0.03 * s) * s);
+        float strength = window * lambert * spot;
 
         if (shadowed && strength > 0.0)
         {

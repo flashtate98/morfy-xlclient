@@ -191,14 +191,15 @@ vec3 LampsReflected(vec3 p, vec3 n, vec3 v)
         float d2 = dot(toLight, toLight);
         float d = sqrt(d2);
         float t = clamp(d * l.posInvRadius.w, 0.0, 1.0);
-        float window = (1.0 - t * t) * (1.0 - t * t);
+        // Retail's attenuation for a WMO's MNLD lights (a negative falloff: Lights.glsl's LightsFalloff), else the window.
+        float window = l.colorFalloff.w < 0.0 ? 1.0 - smoothstep(min(-l.colorFalloff.w - 1.0, 0.999), 1.0, t)
+                                              : pow((1.0 - t * t) * (1.0 - t * t), max(l.colorFalloff.w, 0.01));
 
         if (window <= 0.0)
         {
             continue;
         }
 
-        window = pow(window, max(l.colorFalloff.w, 0.01));
         vec3 dir = toLight / max(d, 1e-4);
         float spot = clamp((dot(-dir, l.spotDirCos.xyz) - l.spotDirCos.w) * l.extra.x, 0.0, 1.0);
         float highlight = pow(max(dot(n, normalize(dir + v)), 0.0), 180.0) * 6.0;

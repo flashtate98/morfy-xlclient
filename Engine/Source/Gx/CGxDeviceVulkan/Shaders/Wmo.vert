@@ -101,8 +101,11 @@ void main()
     // The texture coordinates of retail's vertex shader for the id.
     vec3 eye = normalize(view.xyz);
     vec2 reflection = reflect(eye, n).xy;
-    vec2 uv0 = CataMatrices() ? Matrix(6, inTex0) : inTex0;
-    vec2 uv1 = CataMatrices() ? Matrix(8, inTex1) : inTex1;
+    // Retail's material UV animation (MOUV): the first and second sets' offsets in the push block's fourth column
+    // (CGxDeviceVulkanShader; zero without, and not for 16 and 22, which keep their settings there).
+    vec4 scroll = (kShader == 16 || kShader == 22) ? vec4(0.0) : pc.xform[3];
+    vec2 uv0 = (CataMatrices() ? Matrix(6, inTex0) : inTex0) + scroll.xy;
+    vec2 uv1 = (CataMatrices() ? Matrix(8, inTex1) : inTex1) + scroll.zw;
     outTex0 = uv0;
     outTex3 = vec2(0.0);
     outWeights = vec4(0.0);

@@ -115,11 +115,11 @@ std::string ArchiveName(std::string path) {
 // Chunks of retail roots and groups 3.3.5 has no use for yet, named so the log says what isn't drawn.
 // (MNLD, the dynamic lights, goes on to our point lights; MNLR, a group's references into it, isn't needed.)
 // TODO(modern-wmos): MNLR's use (which group a light lights), MAVG/MAVD/MAVR ambient volumes, MOLV,
-// MFED, MGI2, MDDI/MDDL, MOUV (UV animation), MOMX, MOPE, MPVD/MBVD and their group refs, MOBS, MDAL,
+// MFED, MGI2, MDDI/MDDL, MOMX, MOPE, MPVD/MBVD and their group refs, MOBS, MDAL,
 // MOLP/MOLS/MLSS/MLSP/MLSK (light points and shadows), MOTA, MFVR, MOP2.
 const std::set<uint32_t> kRootCarried = {Tag("MVER"), Tag("MOHD"), Tag("MOTX"), Tag("MOMT"), Tag("MOGN"), Tag("MOGI"), Tag("MOSB"),
     Tag("MOSI"), Tag("MOPV"), Tag("MOPT"), Tag("MOPR"), Tag("MOVV"), Tag("MOVB"), Tag("MOLT"), Tag("MODS"), Tag("MODN"), Tag("MODI"),
-    Tag("MODD"), Tag("MFOG"), Tag("MCVP"), Tag("GFID"), Tag("MNLD")};
+    Tag("MODD"), Tag("MFOG"), Tag("MCVP"), Tag("GFID"), Tag("MNLD"), Tag("MOUV")};
 const std::set<uint32_t> kGroupCarried = {Tag("MOPY"), Tag("MPY2"), Tag("MOVI"), Tag("MOVX"), Tag("MOVT"), Tag("MONR"), Tag("MOTV"),
     Tag("MOBA"), Tag("MOLR"), Tag("MODR"), Tag("MOBN"), Tag("MOBR"), Tag("MOCV"), Tag("MLIQ"), Tag("MORI"), Tag("MORB"), Tag("MOGX"),
     Tag("MOQG")};
@@ -267,6 +267,9 @@ bool PrepareWmoRoot(const std::vector<uint8_t>& raw, const PathOfFileDataId& pat
     // The dynamic lights (MNLD), as they are, for our point lights (SXC/Lights' VisitWmos). MNLR (the groups'
     // references) isn't needed: each light is placed by its own position.
     if (const Chunk* mnld = Find(chunks, Tag("MNLD"))) w.Copy(mnld, Tag("MNLD"));
+    // The materials' UV animation (MOUV: per material two UV speeds, the first and second set, per second), for our WMO
+    // shader (CMapObj's SxcUvScroll; the casino's roulette floor glow, conveyor belts).
+    if (const Chunk* mouv = Find(chunks, Tag("MOUV"))) w.Copy(mouv, Tag("MOUV"));
     return true;
 }
 

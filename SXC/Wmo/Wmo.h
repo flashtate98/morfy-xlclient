@@ -19,6 +19,11 @@ namespace SXC::Wmo {
     // `layers`: which of 23's layers and heights the material has (MapObjCata::LayerMask).
     void BeginDraw(uint32_t shader, uint32_t materialBlend, const void* group, uint32_t layers);
     void EndDraw();
+
+    // The batch's UV scroll (retail's MOUV: the first set's offset u, v, the second's), set before BeginDraw, cleared by
+    // EndDraw; UvScroll is false without one.
+    void SetUvScroll(const float* offsets);
+    bool UvScroll(float out[4]);
     uint32_t DrawingLayers();
 
     // The batch being drawn now, if any: its shader id, the material's blend mode, its group.

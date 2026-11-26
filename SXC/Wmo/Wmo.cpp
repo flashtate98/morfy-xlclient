@@ -19,6 +19,8 @@ namespace {
     uint32_t s_materialBlend = 0;
     const void* s_group = nullptr;
     uint32_t s_layers = 0;
+    bool s_scrolls = false;
+    float s_scroll[4] = {};
     std::unordered_map<const void*, SXC::Wmo::GroupExtra> s_extra;   // main thread
     uint64_t s_serial = 0;
     SXC::Wmo::WindowPassFn s_windowPass = nullptr;
@@ -152,6 +154,17 @@ namespace SXC::Wmo {
 
     void EndDraw() {
         s_drawing = false;
+        s_scrolls = false;
+    }
+
+    void SetUvScroll(const float* offsets) {
+        s_scrolls = offsets != nullptr;
+        for (int i = 0; i < 4; i++) s_scroll[i] = offsets ? offsets[i] : 0.0f;
+    }
+
+    bool UvScroll(float out[4]) {
+        for (int i = 0; i < 4; i++) out[i] = s_scroll[i];
+        return s_scrolls;
     }
 
     bool Drawing(uint32_t& shader, uint32_t& materialBlend, const void*& group) {

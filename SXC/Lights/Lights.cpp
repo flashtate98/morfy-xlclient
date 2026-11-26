@@ -194,6 +194,7 @@ namespace {
         float radius = 0.0f;       // yd, scaled with the model; 0: the settings' radius
         float falloff = 1.0f;
         float attenStart = -1.0f;  // yd: retail's attenuation (full to here, fading to nothing at the radius); < 0 ours
+        bool wmo = false;          // a WMO's own light (MNLD): kept before the models' when the pool is full
         C3Vector spotDir = C3Vector(0.0f, 0.0f, -1.0f);
         float cosOuter = -2.0f, spotScale = 1.0f;
         int flickerMode = SXC_LIGHTS_FLICKER_DEFAULT;
@@ -742,6 +743,13 @@ namespace {
         return s_setting;
     }
 
+    SXC::Settings::Float& WmoFlickerRate() {
+        static SXC::Settings::Float s_setting("Wmo", "RetailFlickerRate", 0.1f, 0.0f, 1.0f, "WMOs: retail lights' flicker rate",
+            "Flickers per second for each unit of a retail light's flicker speed (the file's 5 to 112; the unit is unknown, so "
+            "0.1 takes 30 as 3 a second). Their flicker intensity is a percentage.");
+        return s_setting;
+    }
+
     float Half(uint16_t h) {
         const uint32_t sign = (h & 0x8000u) << 16, exponent = (h >> 10) & 0x1Fu, mantissa = h & 0x3FFu;
         uint32_t bits;
@@ -851,9 +859,14 @@ namespace {
                 const float placed = std::isfinite(scale) && scale > 0.0f ? scale : 1.0f;
                 f.radius = std::fmax(L.attenEnd, 0.0f) * placed;
                 f.attenStart = std::fmax(L.attenStart, 0.0f) * placed;
+                // Retail's flicker: the intensity a percentage (100, 80, 40 ...; read as 0..1 it flickered every light
+                // fully), the speed in units of unknown size (5 .. 112; as a multiplier of our rate it ran 30 times too
+                // fast: the casino's roulette room flickered all over, Seyri 2026-11-27). Our modes' base rates: the
+                // smooth one's main sine ~1.13 a second, the noise ~6 levels a second.
+                const float rate = std::fmax(L.flickerSpeed, 0.0f) * WmoFlickerRate().Get();
                 f.flickerMode = L.flickerMode <= 3 ? static_cast<int>(L.flickerMode) : SXC_LIGHTS_FLICKER_OFF;
-                f.flickerAmount = L.flickerMode ? std::fmin(std::fmax(L.flickerIntensity, 0.0f), 1.0f) : 0.0f;
-                f.flickerSpeed = L.flickerMode ? std::fmax(L.flickerSpeed, 0.0f) : -1.0f;
+                f.flickerAmount = L.flickerMode ? std::fmin(std::fmax(L.flickerIntensity * 0.01f, 0.0f), 1.0f) : 0.0f;
+                f.flickerSpeed = L.flickerMode ? rate / (L.flickerMode == SXC_LIGHTS_FLICKER_SMOOTH ? 1.13f : 6.0f) : -1.0f;
 
                 if (L.type == 1) {
                     // +Z turned by X, then Y, then Z (the most common spot, (-180, 0, 0), hangs from a ceiling pointing
@@ -882,6 +895,7 @@ namespace {
                 f.key = key ? key : 1;
                 f.still = true;   // placed once: may get a shadow map (our rules)
                 f.path = &name;
+                f.wmo = true;
                 s_found.push_back(f);
             }
         }
@@ -2485,13 +2499,15 @@ namespace SXC::Lights {
         SXC::Profiler::Enter(SXC::Profiler::kLightsMerge);
         Merge(set.merge_distance);
 
-        // The nearest kMaxPool, kept in the scan's order (stable between frames: the grid doesn't reshuffle).
+        // The nearest kMaxPool, kept in the scan's order (stable between frames: the grid doesn't reshuffle). A WMO's own
+        // lights (large, they carry a room) go before the models' lamps: past the pool the farthest lamps go first
+        // (Seyri 2026-11-27, the casino raid's ~1,500 lights in range).
         static std::vector<std::pair<float, uint32_t>> order;
         order.clear();
 
         for (uint32_t k = 0; k < s_found.size(); k++) {
             if (!s_found[k].merged) {
-                order.emplace_back(s_found[k].distance, k);
+                order.emplace_back(s_found[k].distance + (s_found[k].wmo ? 0.0f : 1.0e6f), k);
             }
         }
 

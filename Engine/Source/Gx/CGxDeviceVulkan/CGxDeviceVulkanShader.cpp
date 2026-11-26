@@ -585,6 +585,15 @@ uint32_t CGxDeviceVulkan::IShaderPrograms(pipelines::Draw& draw) {
             } else if (wmoShader == 10 || wmoShader == 14) {
                 SXC::Wmo::WindowParams(draw.xform);   // the liquid windows (WmoWindow.frag): which of Cataclysm's two, the time
             }
+
+            // Retail's material UV animation (MOUV; SXC::Wmo::UvScroll): the first and second UV sets' offsets in the
+            // fourth column (Wmo.vert), zero without; the shaders using that column for their own settings keep it.
+            // TODO: MOUV on 16 and 22 (none in patch-V).
+            if (wmoShader != 16 && wmoShader != 22 && wmoShader != 10 && wmoShader != 14) {
+                float scroll[4];
+                SXC::Wmo::UvScroll(scroll);
+                for (int k = 0; k < 4; k++) draw.xform[12 + k] = scroll[k];
+            }
             const uint32_t used = s_vertexRowsWritten < 256 ? s_vertexRowsWritten : 256;
             draw.vertexRowsUsed = used < draw.vertexRows ? used : draw.vertexRows;
 

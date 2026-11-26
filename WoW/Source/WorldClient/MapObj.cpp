@@ -51,6 +51,7 @@
 #include "WoW/Source/WorldClient/MapChunk.h"
 #include "WoW/Source/WorldClient/MapDoodadDef.h"
 #include "WoW/Source/WorldClient/WorldLightingConstants.h"
+#include "Engine/Source/Os/TimeManager.h"
 #include "WoW/Source/WorldClient/MapLight.h"
 #include "WoW/Source/WorldClient/MapObjDef.h"
 #include "WoW/Source/WorldClient/MapObjGroup.h"
@@ -72,6 +73,9 @@
 #include "SXC/Settings/Settings.h"  // SXC: WMO doodads to the group they stand in
 #include <array>                    // SXC: retail's LOD groups
 #include <chrono>
+#include <cstring>
+
+static bool SxcUvScroll(const CMapObj* mapObj, uint32_t material, float out[4]);   // SXC: retail's MOUV (below)
 
 // STATIC: 0x00AEE008
 uint32_t CMapObj::s_maxLiquidQueryDepth = 2;
@@ -1277,6 +1281,8 @@ void CMapObj::UnifiedRender(CMapObjGroup* group, uint32_t index) {
                     g_theGxDevicePtr->RsSet(GxRs_Texture1, MapObjCata::WindowBump());   // SXC: the liquid windows' bump
                 }
 
+                float uvScroll[4];   // SXC: retail's MOUV, for our WMO shader (copied by SetUvScroll)
+                SXC::Wmo::SetUvScroll(SxcUvScroll(this, batch.m_material, uvScroll) ? uvScroll : nullptr);
                 SXC::Wmo::BeginDraw(ours, material.m_blendMode, group, MapObjCata::LayerMask(material));
             }   // SXC: our WMO shader may draw it (kb: our-shaders)
             g_theGxDevicePtr->Draw(&draw, 1);
@@ -1315,6 +1321,8 @@ void CMapObj::UnifiedRender(CMapObjGroup* group, uint32_t index) {
                     g_theGxDevicePtr->RsSet(GxRs_Texture1, MapObjCata::WindowBump());   // SXC: the liquid windows' bump
                 }
 
+                float uvScroll[4];   // SXC: retail's MOUV, for our WMO shader (copied by SetUvScroll)
+                SXC::Wmo::SetUvScroll(SxcUvScroll(this, batch.m_material, uvScroll) ? uvScroll : nullptr);
                 SXC::Wmo::BeginDraw(ours, material.m_blendMode, group, MapObjCata::LayerMask(material));
             }
             g_theGxDevicePtr->Draw(&draw, 1);
@@ -1349,6 +1357,8 @@ void CMapObj::UnifiedRender(CMapObjGroup* group, uint32_t index) {
                     g_theGxDevicePtr->RsSet(GxRs_Texture1, MapObjCata::WindowBump());   // SXC: the liquid windows' bump
                 }
 
+                float uvScroll[4];   // SXC: retail's MOUV, for our WMO shader (copied by SetUvScroll)
+                SXC::Wmo::SetUvScroll(SxcUvScroll(this, batch.m_material, uvScroll) ? uvScroll : nullptr);
                 SXC::Wmo::BeginDraw(ours, material.m_blendMode, group, MapObjCata::LayerMask(material));
             }
             g_theGxDevicePtr->Draw(&draw2, 1);
@@ -3161,6 +3171,62 @@ static SXC::Settings::Bool& FixDoodadGroups() {
         "lit with the group it stands in (a slip in about one in ten of Blizzard's WMOs: the doodad popped in only while the "
         "wrong group was visible, lit as outdoors). The log names each one moved. Takes effect for WMOs loaded afterwards.");
     return s_setting;
+}
+
+// SXC: retail's material UV animation (MOUV, passed on by Retail::PrepareWmoRoot after what 3.3.5 reads): per material
+// the first and second UV sets' speeds in UV per second (the casino's roulette floor glow, its conveyor belts; 6
+// materials in patch-V). The batch's offsets now, wrapped to 0..1, or false where the material doesn't move.
+static bool SxcUvScroll(const CMapObj* mapObj, uint32_t material, float out[4]) {
+    struct Speeds {
+        const void* data = nullptr;
+        const float* speeds = nullptr;
+        uint32_t count = 0;
+    };
+    static std::unordered_map<const CMapObj*, Speeds> s_speeds;
+    Speeds& s = s_speeds[mapObj];
+
+    if (s.data != mapObj->m_pWmoData) {
+        s = Speeds{};
+        s.data = mapObj->m_pWmoData;
+        const uint8_t* at = static_cast<const uint8_t*>(mapObj->m_pWmoData);
+        const uint8_t* end = at ? at + mapObj->m_wmoFileSize : nullptr;
+
+        while (at && at + 8 <= end) {
+            uint32_t token, size;
+            std::memcpy(&token, at, 4);
+            std::memcpy(&size, at + 4, 4);
+
+            if (size > static_cast<size_t>(end - at - 8)) {
+                break;
+            }
+
+            if (token == 0x4D4F5556) {   // 'MOUV'
+                s.speeds = reinterpret_cast<const float*>(at + 8);
+                s.count = size / 16;
+                break;
+            }
+
+            at += 8 + size;
+        }
+    }
+
+    if (!s.speeds || material >= s.count) {
+        return false;
+    }
+
+    const float* v = s.speeds + material * 4;
+
+    if (!v[0] && !v[1] && !v[2] && !v[3]) {
+        return false;
+    }
+
+    const double t = static_cast<double>(OsGetAsyncTimeMs()) * 0.001;
+
+    for (int k = 0; k < 4; k++) {
+        out[k] = static_cast<float>(std::fmod(static_cast<double>(v[k]) * t, 1.0));
+    }
+
+    return true;
 }
 
 static SXC::Settings::Bool& DoodadLightFromFloor() {

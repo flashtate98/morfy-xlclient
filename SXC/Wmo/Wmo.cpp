@@ -167,6 +167,16 @@ namespace SXC::Wmo {
         return s_scrolls;
     }
 
+    int RetailAntiportals() {
+        static SXC::Settings::Int s_setting("Wmo", "RetailAntiportals", 0, 0, 1, "WMOs: retail antiportals",
+            "How a retail WMO's antiportals hide what's behind them. 0: not at all (portals still cull). 1: 3.3.5's rule - each "
+            "triangle's top edge becomes a screen line hiding everything farther and lower - which fits stock's flat vertical "
+            "cards (Wintergrasp) but not retail's solid shapes, some hundreds of yards across (Proudmoore Keep's 317 x 150 x "
+            "217, the seawall's 737 x 313 x 90): Boralus flickered, terrain and models vanished behind bridges (Seyri "
+            "2026-11-27). Stock WMOs keep 3.3.5's rule. TODO: retail's own test (what lies behind the polygon itself).");
+        return s_setting.Get();
+    }
+
     bool Drawing(uint32_t& shader, uint32_t& materialBlend, const void*& group) {
         shader = s_shader;
         materialBlend = s_materialBlend;

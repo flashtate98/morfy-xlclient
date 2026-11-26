@@ -11,6 +11,7 @@
 #include "SXC/ThirdParty/imgui/imgui.h"
 #include "SXC/World/World.h"
 #include "SXC/Wmo/Wmo.h"
+#include "SXC/Ui/OcclusionView.h"
 #include "WoW/Source/WorldClient/Map.h"
 #include "WoW/Source/WorldClient/MapObj.h"
 #include "WoW/Source/WorldClient/MapObjDef.h"
@@ -560,6 +561,63 @@ namespace {
         return drawn;
     }
 
+    // 3.3.5's occlusion, last frame (SXC/Ui/OcclusionView): the edges that fed the clip buffer and what it culled. Red: a
+    // terrain chunk's far edge that hid what's behind it; dim yellow: one that hid nothing more; green: a chunk with holes
+    // (opens its columns); cyan: occluder lines (antiportals' top edges, the world occluders), bright where they hid.
+    // Orange circles: what the buffer culled (models, groups, chunks, liquids).
+    float g_occlusionRadius = 400.0f;
+    bool g_occlusionCulled = true;
+
+    void OcclusionDraw(ImDrawList* draw, const float centre[3], uint32_t counts[4]) {
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        const float r2 = g_occlusionRadius * g_occlusionRadius;
+        auto near = [&](const C3Vector& p) {
+            const float dx = p.x - centre[0], dy = p.y - centre[1], dz = p.z - centre[2];
+            return dx * dx + dy * dy + dz * dz <= r2;
+        };
+
+        for (const SXC::OcclusionView::Segment& s : SXC::OcclusionView::Segments()) {
+            if (!near(s.a) && !near(s.b)) {
+                continue;
+            }
+
+            float ax, ay, bx, by;
+
+            if (!SXC::WorldApi::ToWindow(s.a.x, s.a.y, s.a.z, ax, ay) || !SXC::WorldApi::ToWindow(s.b.x, s.b.y, s.b.z, bx, by)) {
+                continue;
+            }
+
+            ImU32 colour;
+            float width = 1.0f;
+
+            if (s.kind == SXC::OcclusionView::kTerrainHoles) {
+                colour = IM_COL32(60, 230, 90, 200);
+                counts[1]++;
+            } else if (s.kind == SXC::OcclusionView::kOccluder) {
+                colour = s.raised ? IM_COL32(40, 230, 255, 255) : IM_COL32(40, 230, 255, 110);
+                width = s.raised ? 3.0f : 1.5f;
+                counts[2]++;
+            } else {
+                colour = s.raised ? IM_COL32(255, 40, 40, 255) : IM_COL32(255, 220, 60, 90);
+                width = s.raised ? 3.0f : 1.0f;
+                counts[0] += s.raised ? 1 : 0;
+            }
+
+            draw->AddLine(ImVec2(ax * size.x, ay * size.y), ImVec2(bx * size.x, by * size.y), colour, width);
+        }
+
+        for (const SXC::OcclusionView::Culled& c : SXC::OcclusionView::CulledThings()) {
+            counts[3]++;
+            float x, y;
+
+            if (!g_occlusionCulled || !near(c.centre) || !SXC::WorldApi::ToWindow(c.centre.x, c.centre.y, c.centre.z, x, y)) {
+                continue;
+            }
+
+            draw->AddCircle(ImVec2(x * size.x, y * size.y), c.box ? 7.0f : 4.0f, IM_COL32(255, 150, 30, 230), 0, 2.0f);
+        }
+    }
+
     // A circle on the ground around the character, drawn segment by segment where both ends show.
     void Ring(ImDrawList* draw, const float centre[3], float radius) {
         const ImVec2 size = ImGui::GetIO().DisplaySize;
@@ -666,6 +724,41 @@ namespace SXC::RayTool {
             flagDrawn = FlagFaces(world, player, flagFound);
             ImGui::TextDisabled("%u faces within %.0f yd, %u on screen%s", flagFound, g_flagRadius, flagDrawn,
                                 flagDrawn >= kMaxFlagFaces ? " (capped)" : "");
+        }
+
+        ImGui::SeparatorText("Occlusion (3.3.5's terrain culling)");
+        bool recording = SXC::OcclusionView::Recording();
+
+        if (ImGui::Checkbox("show what culls", &recording)) {
+            SXC::OcclusionView::SetRecording(recording);
+        }
+
+        ImGui::SetItemTooltip("3.3.5 hides what lies behind and below a screen-space horizon raised by the terrain chunks' far "
+            "edges and the occluder lines. Red: a terrain edge that hid something; dim yellow: one that hid nothing more; green: "
+            "a chunk with holes (opens its span); cyan: occluder lines (antiportals, the world occluders). Orange circles: "
+            "what got culled.");
+        ImGui::SameLine();
+        bool culling = (CWorld::enables & Enable_Culling) != 0;
+
+        if (ImGui::Checkbox("terrain culling on", &culling)) {
+            CWorld::enables = culling ? (CWorld::enables | Enable_Culling) : (CWorld::enables & ~Enable_Culling);
+        }
+
+        ImGui::SetItemTooltip("The console's showCull: off draws everything the frustum and portals leave.");
+
+        if (recording) {
+            ImGui::Checkbox("mark what got culled", &g_occlusionCulled);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(120.0f);
+            ImGui::SliderFloat("draw within (yd)", &g_occlusionRadius, 20.0f, 2000.0f, "%.0f");
+            uint32_t counts[4] = {};
+
+            if (hasPlayer) {
+                OcclusionDraw(world, player, counts);
+            }
+
+            ImGui::TextDisabled("%u hiding terrain edges, %u hole edges, %u occluder edges near you; %u things culled",
+                                counts[0], counts[1], counts[2], counts[3]);
         }
 
         ImGui::SeparatorText("Pinned");

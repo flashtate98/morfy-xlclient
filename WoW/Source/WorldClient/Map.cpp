@@ -2286,7 +2286,10 @@ void CMap::PrepareMapObjDefs(bool addToScene) {
                 CWorldScene::AddMapObjDefGroup(mapObjDef, defGroup);
             }
 
-            for (CMapObjOccluder* occluder = group->m_occluderList.Head(); occluder; occluder = group->m_occluderList.Next(occluder)) {
+            // SXC: a retail WMO's antiportals by [Wmo] RetailAntiportals (3.3.5's top-edge lines broke Boralus).
+            const bool occludes = !mapObjDef->m_owner->SxcRetail() || SXC::Wmo::RetailAntiportals() == 1;
+
+            for (CMapObjOccluder* occluder = occludes ? group->m_occluderList.Head() : nullptr; occluder; occluder = group->m_occluderList.Next(occluder)) {
                 C3Vector a = occluder->m_start * mapObjDef->m_mat;
                 C3Vector b = occluder->m_end * mapObjDef->m_mat;
                 CWorldView::AddOccluder(a, b);

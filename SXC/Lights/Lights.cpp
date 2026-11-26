@@ -1156,8 +1156,9 @@ namespace {
     // WMO group's triangles through its placement; the terrain chunks' heights, holes left open) and
     // drawn once into a slot; kept while the light stays within kShadowMoved of where it was drawn and
     // its surroundings don't change (a signature of the groups and chunks it reaches, rechecked every
-    // few seconds: a WMO group or a chunk finishing loading). WMO faces that only collide (material
-    // 0xFF) or are see-through (blended materials: windows) cast nothing. Models cast nothing.
+    // few seconds: a WMO group or a chunk finishing loading). WMO faces that only collide (no material),
+    // are see-through (blended materials: windows) or whose material says so (flag 0x100) cast nothing.
+    // Models cast nothing.
     std::vector<uint32_t> s_lightFound;   // per drawn light: its index in s_found
 
     uint32_t s_shadowSlotCount = 0;       // the device's
@@ -1289,8 +1290,11 @@ namespace {
         const auto cover = [&](int32_t t, int32_t c[6]) {
             const SMOPoly& poly = group->m_polyList[t];
 
+            // (Material flag 0x100: casts no shadow, as Cataclysm's sun shadow skips it - the casino's grates, 24 materials
+            // in patch-V's retail WMOs.)
             if (poly.m_materialId == SMOPoly::kNoMaterial || poly.m_materialId >= static_cast<uint32_t>(obj->m_materialsCount) ||
-                (obj->m_materialList && obj->m_materialList[poly.m_materialId].m_blendMode >= 2)) {
+                (obj->m_materialList && (obj->m_materialList[poly.m_materialId].m_blendMode >= 2 ||
+                                         (obj->m_materialList[poly.m_materialId].m_flags & 0x100)))) {
                 return false;
             }
 

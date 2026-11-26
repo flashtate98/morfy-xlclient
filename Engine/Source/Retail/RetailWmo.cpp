@@ -270,6 +270,9 @@ bool PrepareWmoRoot(const std::vector<uint8_t>& raw, const PathOfFileDataId& pat
     // The materials' UV animation (MOUV: per material two UV speeds, the first and second set, per second), for our WMO
     // shader (CMapObj's SxcUvScroll; the casino's roulette floor glow, conveyor belts).
     if (const Chunk* mouv = Find(chunks, Tag("MOUV"))) w.Copy(mouv, Tag("MOUV"));
+    // A marker: this root was retail's, for the rules that differ (CMapObj::SxcRetail: antiportals). By the root, not the
+    // groups' MPY2: antiportal groups keep a MOPY.
+    w.Chunk(Tag("SXRT"), nullptr, 0);
     return true;
 }
 

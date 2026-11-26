@@ -3229,6 +3229,41 @@ static bool SxcUvScroll(const CMapObj* mapObj, uint32_t material, float out[4]) 
     return true;
 }
 
+bool CMapObj::SxcRetail() const {
+    struct Known {
+        const void* data = nullptr;
+        bool retail = false;
+    };
+    static std::unordered_map<const CMapObj*, Known> s_known;
+    Known& k = s_known[this];
+
+    if (k.data != this->m_pWmoData) {
+        k = Known{};
+        k.data = this->m_pWmoData;
+        const uint8_t* at = static_cast<const uint8_t*>(this->m_pWmoData);
+        const uint8_t* end = at ? at + this->m_wmoFileSize : nullptr;
+
+        while (at && at + 8 <= end) {
+            uint32_t token, size;
+            std::memcpy(&token, at, 4);
+            std::memcpy(&size, at + 4, 4);
+
+            if (size > static_cast<size_t>(end - at - 8)) {
+                break;
+            }
+
+            if (token == 0x53585254) {   // 'SXRT'
+                k.retail = true;
+                break;
+            }
+
+            at += 8 + size;
+        }
+    }
+
+    return k.retail;
+}
+
 static SXC::Settings::Bool& DoodadLightFromFloor() {
     static SXC::Settings::Bool s_setting("Wmo", "DoodadLightFromFloor", true, "WMOs: unlit doodads lit from the floor",
         "Retail WMOs (Battle for Azeroth on) give many interior doodads a colour that isn't their light, which 3.3.5 takes as "

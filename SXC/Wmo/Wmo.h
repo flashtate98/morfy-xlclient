@@ -24,6 +24,10 @@ namespace SXC::Wmo {
     // EndDraw; UvScroll is false without one.
     void SetUvScroll(const float* offsets);
     bool UvScroll(float out[4]);
+
+    // How a retail WMO's antiportals cull ([Wmo] RetailAntiportals): 0 not at all, 1 3.3.5's rule (each triangle's top
+    // edge a screen line hiding what's farther and lower). Stock WMOs keep 3.3.5's.
+    int RetailAntiportals();
     uint32_t DrawingLayers();
 
     // The batch being drawn now, if any: its shader id, the material's blend mode, its group.

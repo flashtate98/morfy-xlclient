@@ -280,6 +280,10 @@ namespace gxvk::vk::pipelines
     /// effect between the engine's draws): the next draw binds everything again.
     void ForgetBound();
 
+    /// SXC: the draws recorded next are a second view's copies (Vulkan/View.cpp): they may not take the uniform
+    /// ring's last chunks, kept for the frame's own draws.
+    void SetSecondView(bool on);
+
     /**
      * Records one draw into an open render pass: the pipeline for the draw's key (built on first
      * use), the descriptor sets of its textures and constants, the vertex and index buffers, the
@@ -312,6 +316,7 @@ namespace gxvk::vk::pipelines
         uint64_t regsReused     = 0;   ///< draws that bound the previous slice again
         uint64_t regsBytes      = 0;
         uint64_t regsFull       = 0;   ///< draws refused because the frame's uniform ring was exhausted
+        uint64_t regsSecondRefused = 0;   ///< SXC: second-view copies refused at the ring's reserve
     };
     void GetStats(Stats& out);
 }

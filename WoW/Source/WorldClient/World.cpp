@@ -103,6 +103,8 @@
 #include "WarcraftXL/Seams.h"
 #include "SXC/Grass/Grass.h"  // SXC: the instanced grass
 #include "SXC/Ui/SpawnTool.h"  // SXC: the Spawn panel's WMOs, released on unload
+#include "SXC/Ui/OcclusionView.h"  // SXC: the Ray panel's occlusion view (portal fills)
+#include <cfloat>
 #include "SXC/Water/Medium.h"  // SXC: the underwater medium
 #include "SXC/Wmo/Wmo.h"       // SXC: retail's LOD groups (one level per WMO or per group)
 #include "SXC/Profiler/Profiler.h"  // SXC: the frame profiler
@@ -2405,9 +2407,19 @@ void CWorldScene::CullEntitys(CSortEntry* entry) {
         CAaSphere sphere = entity->m_sphere;
 
         if (!CWorldScene::frustumStack[CWorldScene::frustumIndex].Cull(sphere) || CWorldOcclusion::QueryVolumes(&entity->m_sphere) || CWorldOcclusion::QueryBuffer(entity->m_sphere.c, entity->m_sphere.r, 0)) {
+            // SXC: the Ray panel's occlusion view, for your character: which test culled it
+            if (entity == CWorldScene::camTargetEntity && SXC::OcclusionView::Recording()) {
+                SXC::OcclusionView::TracePlayer(!CWorldScene::frustumStack[CWorldScene::frustumIndex].Cull(sphere) ? SXC::OcclusionView::kFrustum
+                    : CWorldOcclusion::QueryVolumes(&entity->m_sphere) ? SXC::OcclusionView::kVolume : SXC::OcclusionView::kBuffer);
+            }
+
             CWorldScene::sortTable.m_culledEntityList.LinkToTail(entity);
             entity = next;
             continue;
+        }
+
+        if (entity == CWorldScene::camTargetEntity) {
+            SXC::OcclusionView::TracePlayer(SXC::OcclusionView::kDrawn);
         }
 
         entity->m_culled = 0;
@@ -2513,6 +2525,11 @@ void CWorldScene::CullEntitysInterior(TSList<CMapBaseObjLink, TSGetExplicitLink<
             }
 
             break;
+        }
+
+        // SXC: the Ray panel's occlusion view, for your character
+        if (entity == CWorldScene::camTargetEntity) {
+            SXC::OcclusionView::TracePlayer(entity->m_culled ? SXC::OcclusionView::kGroupCulled : SXC::OcclusionView::kGroupDrawn);
         }
 
         link = next;
@@ -3268,6 +3285,34 @@ void CWorldScene::CreateInversePortalList() {
 // OFFSET: 0x00796C10
 void CWorldScene::RenderPortalList(TSGrowableArray<CPortalView>* views, int32_t interior) {
     if (!views->Count()) {
+        return;
+    }
+
+    // SXC: the Ray panel's occlusion view shows the fills (0..1 screen rects), and can skip them to test what they hide
+    // (kb: modern-wmos, the Boralus vanishing).
+    if (SXC::OcclusionView::Recording()) {
+        for (uint32_t i = 0; i < views->Count(); i++) {
+            const CPortalView& v = views->m_data[i];
+            SXC::OcclusionView::Fill fill{ v.m_rect.minX, v.m_rect.minY, v.m_rect.maxX, v.m_rect.maxY, interior != 0 };
+
+            if (v.m_vertCount && v.m_verts) {
+                fill.minX = fill.minY = FLT_MAX;
+                fill.maxX = fill.maxY = -FLT_MAX;
+
+                for (uint32_t k = 0; k < v.m_vertCount; k++) {
+                    const float x = (v.m_verts[k].x + 1.0f) * 0.5f, y = (v.m_verts[k].y + 1.0f) * 0.5f;
+                    fill.minX = std::min(fill.minX, x);
+                    fill.maxX = std::max(fill.maxX, x);
+                    fill.minY = std::min(fill.minY, y);
+                    fill.maxY = std::max(fill.maxY, y);
+                }
+            }
+
+            SXC::OcclusionView::AddFill(fill);
+        }
+    }
+
+    if (SXC::OcclusionView::SkipFills()) {
         return;
     }
 

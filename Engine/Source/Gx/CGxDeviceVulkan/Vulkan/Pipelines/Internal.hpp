@@ -86,7 +86,13 @@ namespace gxvk::vk::pipelines::detail
     /// The uniform ring: chunks per frame slot, each a mapped UNIFORM_BUFFER with one set-1
     /// descriptor over it; a frame that fills a chunk moves to the next.
     constexpr uint32_t     kRegsChunkBytes = 4u * 1024u * 1024u;
-    constexpr uint32_t     kMaxRegsChunks  = 16;
+    // SXC: 16 chunks (64 MiB, ~15,000 slices of 4.4 KB) ran out over Boralus with the water's mirror copying every
+    // draw, and the frame's later draws (units, M2s, sky, water, far WMOs) were dropped (Seyri, 2026-11-27). Made on
+    // demand, so a lighter frame never opens them.
+    constexpr uint32_t     kMaxRegsChunks  = 32;
+    // SXC: the last chunks only for the frame's own draws: a second view's copies (the mirror) stop before them, so
+    // the mirror can lose reflections but never the world its draws.
+    constexpr uint32_t     kRegsMainReserve = 8;
 
     /// One uniform slice of the translated interface: p[16], misc, v[rows] (Shaders: the Regs
     /// block). The set-1 descriptor's range is the larger class; a 64-row module reads the first
@@ -252,6 +258,8 @@ namespace gxvk::vk::pipelines::detail
         uint32_t              passGen    = 0;                 ///< the generation the entries were built for
         Bound                 bound;
         Bound                 boundSecond;                    ///< SXC: a second view's secondary buffer (Vulkan/View.cpp), recorded alongside
+        bool                  secondView = false;             ///< SXC: the draw being recorded is a second view's copy (SetSecondView)
+        bool                  warnedSecondRegs = false;       ///< SXC: the copies' stop at the ring's reserve, logged once
 
         LayoutEntry  layouts[kMaxLayouts];
         uint32_t     layoutCount = 0;

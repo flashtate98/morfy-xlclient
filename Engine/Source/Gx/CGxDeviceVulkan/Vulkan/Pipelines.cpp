@@ -213,6 +213,7 @@ namespace gxvk::vk::pipelines
     }
 
     void ForgetBound() { s.bound = Bound(); s.boundSecond = Bound(); }  // SXC: (either may hold the main buffer's)
+    void SetSecondView(bool on) { s.secondView = on; }  // SXC:
 
     bool Record(VkCommandBuffer cmd, VkRenderPass pass, uint32_t passGeneration, uint64_t serial, uint32_t slot, const Draw& draw)
     {

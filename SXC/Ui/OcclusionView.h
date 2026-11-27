@@ -32,4 +32,26 @@ namespace SXC::OcclusionView {
     // The last finished frame's.
     const std::vector<Segment>& Segments();
     const std::vector<Culled>& CulledThings();
+
+    // The portal fills (CWorldScene::RenderPortalList): fog-coloured screen areas written with depth after the terrain
+    // and WMOs, before the sky, units, M2s and liquids. Exterior: the inverse of the portals the outside is seen through
+    // (the screen outside them); interior: portals into rooms seen from outside. A rect on the screen, 0..1, y up.
+    struct Fill {
+        float minX, minY, maxX, maxY;
+        bool exterior;
+    };
+
+    void AddFill(const Fill& fill);
+    const std::vector<Fill>& Fills();
+
+    // Your character's (the camera target's) culling this frame: not tested (linked to nothing visited), drawn from the
+    // terrain's list, culled by the frustum / an occlusion volume / the clip buffer, drawn or culled by a WMO group's
+    // portal frustums.
+    enum Verdict : uint8_t { kNotTested = 0, kDrawn, kFrustum, kVolume, kBuffer, kGroupDrawn, kGroupCulled };
+    void TracePlayer(Verdict verdict);
+    Verdict PlayerVerdict();
+
+    // Debug: skip the fills, recorded or not (the Ray panel's "skip portal fills").
+    bool SkipFills();
+    void SetSkipFills(bool skip);
 }

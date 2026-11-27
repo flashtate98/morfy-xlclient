@@ -331,7 +331,10 @@ namespace gxvk::vk::view
         c.scissor.extent.width  = ScaledInt(static_cast<int32_t>(draw.scissor.offset.x + draw.scissor.extent.width), s.scaleX) - static_cast<uint32_t>(c.scissor.offset.x);
         c.scissor.extent.height = ScaledInt(static_cast<int32_t>(draw.scissor.offset.y + draw.scissor.extent.height), s.scaleY) - static_cast<uint32_t>(c.scissor.offset.y);
 
+        // SXC: as a second view's copy: it may not take the uniform ring's chunks kept for the frame's own draws.
+        pipelines::SetSecondView(true);
         if (pipelines::Record(s.cmd, frame::RenderPass(), frame::PassGeneration(), frame::Serial(), frame::Slot(), c)) ++s.counting.copied;
+        pipelines::SetSecondView(false);
     }
 
     void End()

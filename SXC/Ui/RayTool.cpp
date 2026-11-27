@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -561,6 +562,107 @@ namespace {
         return drawn;
     }
 
+    // WMO portals (MOPT/MOPR) as surfaces over the world: each portal once, from the side the camera is on, coloured by
+    // the group it leads into - pink an exterior group, yellow an interior one - with the target group's number and name
+    // when near. Loaded groups of the placed WMOs within the radius. 3.3.5's walk looks through a portal only from the
+    // side its ref faces (CMapObj::RenderThruPortals), as drawn here.
+    bool g_portals = false;
+    bool g_portalLabels = true;
+    float g_portalRadius = 200.0f;
+
+    uint32_t PortalsDraw(ImDrawList* draw, const float centre[3]) {
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        const float r2 = g_portalRadius * g_portalRadius;
+        const C3Vector cam = CWorldScene::s_activeWorldView;
+        uint32_t drawn = 0;
+
+        for (CMapObjDef* def = CMap::mapObjDefHash.m_fulllist.Head(); def; def = CMap::mapObjDefHash.m_fulllist.Next(def)) {
+            CMapObj* obj = def->m_owner;
+            const CAaBox& box = def->m_bbox;
+            const float dx = std::max({ box.b.x - centre[0], 0.0f, centre[0] - box.t.x });
+            const float dy = std::max({ box.b.y - centre[1], 0.0f, centre[1] - box.t.y });
+            const float dz = std::max({ box.b.z - centre[2], 0.0f, centre[2] - box.t.z });
+
+            if (!obj || !obj->m_isGroupLoaded || !obj->m_portalList || !obj->m_portalRefList || !obj->m_portalVertexList ||
+                dx * dx + dy * dy + dz * dz > r2) {
+                continue;
+            }
+
+            const C3Vector camLocal = cam * def->m_invMat;
+
+            for (int32_t g = 0; g < std::min(obj->m_groupInfoCount, 512); g++) {
+                const CMapObjGroup* group = obj->m_mapObjGroupArray[g];
+
+                if (!group || !(group->m_unkLoadedFlag & 1) || !group->m_portalCount) {
+                    continue;
+                }
+
+                for (uint32_t r = 0; r < static_cast<uint32_t>(group->m_portalCount); r++) {
+                    const uint32_t refIndex = static_cast<uint32_t>(group->m_portalStart) + r;
+
+                    if (refIndex >= static_cast<uint32_t>(obj->m_portalRefCount)) {
+                        break;
+                    }
+
+                    const SMOPortalRef& ref = obj->m_portalRefList[refIndex];
+
+                    if (ref.m_portalIndex >= obj->m_portalsCount || ref.m_groupIndex == 0xFFFF || ref.m_groupIndex >= obj->m_groupInfoCount) {
+                        continue;
+                    }
+
+                    const SMOPortal& portal = obj->m_portalList[ref.m_portalIndex];
+                    float side = portal.m_plane.n.x * camLocal.x + portal.m_plane.n.y * camLocal.y + portal.m_plane.n.z * camLocal.z + portal.m_plane.d;
+
+                    if (ref.m_side < 0) {
+                        side = -side;
+                    }
+
+                    if (side < 0.0f || portal.m_count < 3) {
+                        continue;
+                    }
+
+                    ImVec2 points[16];
+                    C3Vector mid(0.0f, 0.0f, 0.0f);
+                    const uint32_t n = std::min<uint32_t>(portal.m_count, 16);
+                    bool onScreen = true;
+
+                    for (uint32_t k = 0; k < n && onScreen; k++) {
+                        const C3Vector p = obj->m_portalVertexList[portal.m_startVertex + k] * def->m_mat;
+                        float x, y;
+                        onScreen = SXC::WorldApi::ToWindow(p.x, p.y, p.z, x, y);
+                        points[k] = ImVec2(x * size.x, y * size.y);
+                        mid = C3Vector(mid.x + p.x / n, mid.y + p.y / n, mid.z + p.z / n);
+                    }
+
+                    const float mx = mid.x - centre[0], my = mid.y - centre[1], mz = mid.z - centre[2];
+
+                    if (!onScreen || mx * mx + my * my + mz * mz > r2) {
+                        continue;
+                    }
+
+                    const bool exterior = (obj->GetGroupFlags(ref.m_groupIndex) & 0x8) != 0;
+                    const ImU32 colour = exterior ? IM_COL32(255, 60, 200, 255) : IM_COL32(255, 220, 40, 255);
+                    draw->AddConvexPolyFilled(points, static_cast<int>(n), (colour & 0x00FFFFFF) | 0x40000000);
+                    draw->AddPolyline(points, static_cast<int>(n), colour, ImDrawFlags_Closed, 2.0f);
+                    drawn++;
+
+                    float lx, ly;
+
+                    if (g_portalLabels && mx * mx + my * my + mz * mz < 80.0f * 80.0f && SXC::WorldApi::ToWindow(mid.x, mid.y, mid.z, lx, ly)) {
+                        const char* name = obj->GetGroupName(ref.m_groupIndex);
+                        char label[160];
+                        std::snprintf(label, sizeof label, "portal %u: %d -> %u %s", ref.m_portalIndex, g, ref.m_groupIndex, name ? name : "");
+                        const ImVec2 at(lx * size.x, ly * size.y);
+                        draw->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 220), label);
+                        draw->AddText(at, colour, label);
+                    }
+                }
+            }
+        }
+
+        return drawn;
+    }
+
     // 3.3.5's occlusion, last frame (SXC/Ui/OcclusionView): the edges that fed the clip buffer and what it culled. Red: a
     // terrain chunk's far edge that hid what's behind it; dim yellow: one that hid nothing more; green: a chunk with holes
     // (opens its columns); cyan: occluder lines (antiportals' top edges, the world occluders), bright where they hid.
@@ -746,6 +848,21 @@ namespace SXC::RayTool {
 
         ImGui::SetItemTooltip("The console's showCull: off draws everything the frustum and portals leave.");
 
+        // Where 3.3.5 thinks the camera is (CWorldScene::LocateViewer3: the first WMO face straight below it). Inside an
+        // interior group, the outside is only drawn through that group's portals.
+        if (CMapObjDef* viewer = CWorldScene::s_viewerMapObjDef; viewer && viewer->m_owner && CWorldScene::s_viewerMapObjGroups.m_count) {
+            CMapObj* mapObj = viewer->m_owner;
+            const uint32_t groupNum = CWorldScene::s_viewerMapObjGroups.m_data[0];
+            const char* groupName = mapObj->GetGroupName(static_cast<int32_t>(groupNum));
+            const char* file = std::strrchr(mapObj->m_wmoName, '\\');
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "camera counts as inside %s, group %u%s%s%s", file ? file + 1 : mapObj->m_wmoName,
+                               groupNum, groupName ? " (" : "", groupName ? groupName : "", groupName ? ")" : "");
+            ImGui::SetItemTooltip("3.3.5 places the camera in the WMO group whose face lies first straight below it. In an interior "
+                "group the outside is drawn only through that group's portals.");
+        } else {
+            ImGui::TextDisabled("camera counts as outside");
+        }
+
         if (recording) {
             ImGui::Checkbox("mark what got culled", &g_occlusionCulled);
             ImGui::SameLine();
@@ -759,7 +876,57 @@ namespace SXC::RayTool {
 
             ImGui::TextDisabled("%u hiding terrain edges, %u hole edges, %u occluder edges near you; %u things culled",
                                 counts[0], counts[1], counts[2], counts[3]);
+
+            // The portal fills: screen areas written with depth after terrain and WMOs, so the sky, units, M2s and
+            // water drawn later can't show there. Magenta: the screen outside the portals the outside is seen through;
+            // blue: portals into rooms seen from outside.
+            const ImGuiViewport* vp = ImGui::GetMainViewport();
+            uint32_t fills[2] = {};
+
+            for (const SXC::OcclusionView::Fill& f : SXC::OcclusionView::Fills()) {
+                const ImVec2 a(vp->Pos.x + f.minX * vp->Size.x, vp->Pos.y + (1.0f - f.maxY) * vp->Size.y);
+                const ImVec2 b(vp->Pos.x + f.maxX * vp->Size.x, vp->Pos.y + (1.0f - f.minY) * vp->Size.y);
+                const ImU32 colour = f.exterior ? IM_COL32(255, 60, 255, 220) : IM_COL32(80, 140, 255, 220);
+                world->AddRectFilled(a, b, (colour & 0x00FFFFFF) | 0x30000000);
+                world->AddRect(a, b, colour, 0.0f, 0, 2.0f);
+                fills[f.exterior ? 1 : 0]++;
+            }
+
+            ImGui::TextDisabled("portal fills: %u outside the portals (magenta), %u into rooms (blue)", fills[1], fills[0]);
+
+            static const char* const kVerdicts[] = { "not tested (linked to nothing visited this frame)", "drawn (terrain's list)",
+                "culled by the view frustum", "culled by an occlusion volume", "culled by the clip buffer",
+                "drawn (a WMO group's portal frustums)", "culled by a WMO group's portal frustums" };
+            const uint32_t verdict = SXC::OcclusionView::PlayerVerdict();
+            ImGui::Text("your character: %s", verdict < 7 ? kVerdicts[verdict] : "?");
         }
+
+        ImGui::Checkbox("show portals", &g_portals);
+        ImGui::SetItemTooltip("Every WMO portal near you as a surface, seen from the side the camera is on and coloured by the "
+            "group it leads into: pink an exterior group, yellow an interior one. Labels near you: portal index, from group -> "
+            "to group and its name.");
+
+        if (g_portals) {
+            ImGui::SameLine();
+            ImGui::Checkbox("labels", &g_portalLabels);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(120.0f);
+            ImGui::SliderFloat("within (yd)##portals", &g_portalRadius, 20.0f, 1000.0f, "%.0f");
+
+            if (hasPlayer) {
+                ImGui::TextDisabled("%u portal faces drawn", PortalsDraw(world, player));
+            }
+        }
+
+        bool skipFills = SXC::OcclusionView::SkipFills();
+
+        if (ImGui::Checkbox("skip portal fills", &skipFills)) {
+            SXC::OcclusionView::SetSkipFills(skipFills);
+        }
+
+        ImGui::SetItemTooltip("Debug: 3.3.5 writes fog-coloured screen areas with depth after the terrain and WMOs (where the "
+            "outside is hidden behind portals); the sky, units, M2s and water drawn later can't show there. Skipping them shows "
+            "whether they hide something they shouldn't.");
 
         ImGui::SeparatorText("Pinned");
 

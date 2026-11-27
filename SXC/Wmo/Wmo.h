@@ -28,6 +28,9 @@ namespace SXC::Wmo {
     // How a retail WMO's antiportals cull ([Wmo] RetailAntiportals): 0 not at all, 1 3.3.5's rule (each triangle's top
     // edge a screen line hiding what's farther and lower). Stock WMOs keep 3.3.5's.
     int RetailAntiportals();
+    // Whether the sun's shadow draws a retail WMO group by retail's rule ([Wmo] ShadowBatches): its shadow batches
+    // (MOBS) where it has them, else its batches without the alpha-blended ones and materials with flag 0x100.
+    bool ShadowBatches();
     uint32_t DrawingLayers();
 
     // The batch being drawn now, if any: its shader id, the material's blend mode, its group.

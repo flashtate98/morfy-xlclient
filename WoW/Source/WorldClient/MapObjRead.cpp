@@ -765,6 +765,8 @@ void CMapObjGroup::Create() {
         uint32_t uv3Count = 0, uv4Count = 0, weightCount = 0;
         this->m_sxcQueryTypes = nullptr;
         this->m_sxcQueryCount = 0;
+        this->m_sxcShadowBatches = nullptr;
+        this->m_sxcShadowBatchCount = 0;
 
         while (at + 8 <= end) {
             const uint32_t token = *reinterpret_cast<const uint32_t*>(at);
@@ -787,6 +789,9 @@ void CMapObjGroup::Create() {
                 this->m_sxcQueryStart = *reinterpret_cast<const uint32_t*>(at + 8);
                 this->m_sxcQueryTypes = reinterpret_cast<const uint32_t*>(at + 12);
                 this->m_sxcQueryCount = (size - 4) / 4;
+            } else if (token == 0x53585342 && size >= 12) {   // 'SXSB': shadow batches (MOBS)
+                this->m_sxcShadowBatches = reinterpret_cast<const SxcShadowBatch*>(at + 8);
+                this->m_sxcShadowBatchCount = size / 12;
             }
 
             at += 8 + size;

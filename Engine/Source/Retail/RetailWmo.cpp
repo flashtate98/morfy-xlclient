@@ -115,14 +115,14 @@ std::string ArchiveName(std::string path) {
 // Chunks of retail roots and groups 3.3.5 has no use for yet, named so the log says what isn't drawn.
 // (MNLD, the dynamic lights, goes on to our point lights; MNLR, a group's references into it, isn't needed.)
 // TODO(modern-wmos): MNLR's use (which group a light lights), MAVG/MAVD/MAVR ambient volumes, MOLV,
-// MFED, MGI2, MDDI/MDDL, MOMX, MOPE, MPVD/MBVD and their group refs, MOBS, MDAL,
+// MFED, MGI2, MDDI/MDDL, MOMX, MOPE, MPVD/MBVD and their group refs, MDAL,
 // MOLP/MOLS/MLSS/MLSP/MLSK (light points and shadows), MOTA, MFVR, MOP2.
 const std::set<uint32_t> kRootCarried = {Tag("MVER"), Tag("MOHD"), Tag("MOTX"), Tag("MOMT"), Tag("MOGN"), Tag("MOGI"), Tag("MOSB"),
     Tag("MOSI"), Tag("MOPV"), Tag("MOPT"), Tag("MOPR"), Tag("MOVV"), Tag("MOVB"), Tag("MOLT"), Tag("MODS"), Tag("MODN"), Tag("MODI"),
     Tag("MODD"), Tag("MFOG"), Tag("MCVP"), Tag("GFID"), Tag("MNLD"), Tag("MOUV")};
 const std::set<uint32_t> kGroupCarried = {Tag("MOPY"), Tag("MPY2"), Tag("MOVI"), Tag("MOVX"), Tag("MOVT"), Tag("MONR"), Tag("MOTV"),
     Tag("MOBA"), Tag("MOLR"), Tag("MODR"), Tag("MOBN"), Tag("MOBR"), Tag("MOCV"), Tag("MLIQ"), Tag("MORI"), Tag("MORB"), Tag("MOGX"),
-    Tag("MOQG")};
+    Tag("MOQG"), Tag("MOBS")};
 
 void NoteLeftOut(const std::vector<Chunk>& chunks, const std::set<uint32_t>& carried, std::vector<std::string>& notes) {
     std::set<std::string> left;
@@ -451,6 +451,34 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
         std::vector<uint8_t> query(mogx->data, mogx->data + 4);
         query.insert(query.end(), moqg->data, moqg->data + (moqg->size & ~size_t(3)));
         w.Chunk(Tag("SXQG"), query);
+    }
+    // Shadow batches (MOBS, 24 bytes as MOBA): the group's opaque batches merged into one draw (the first one's
+    // material, split past 65,535 indices), each alpha-keyed batch kept with its own material for the alpha test,
+    // alpha-blended batches and materials with flag 0x100 left out [confirmed over patch-V's 1,927 groups that carry
+    // it, 2026-11-27]. Same indices as MOBA. As SXSB, 12 bytes each: index start (32), count, first and last vertex,
+    // material (16 each; the large-material flag resolved); the sun's shadow draws them (RenderMapObjGroupsShadowMap).
+    if (const Chunk* mobs = Find(chunks, Tag("MOBS"))) {
+        std::vector<uint8_t> shadow;
+        uint32_t dropped = 0;
+        for (size_t b = 0; b + 24 <= mobs->size; b += 24) {
+            const uint8_t* e = mobs->data + b;
+            const uint32_t start = U32(e + 12);
+            const uint16_t count = U16(e + 16), first = U16(e + 18), last = U16(e + 20);
+            const uint16_t material = (e[22] & 0x2) ? U16(e + 10) : e[23];
+            if (!count || uint64_t(start) + count > indices.size() / 2 || first > last || last >= vertexCount) {
+                ++dropped;
+                continue;
+            }
+            const size_t at = shadow.size();
+            shadow.resize(at + 12);
+            Put32(shadow.data() + at, start);
+            Put16(shadow.data() + at + 4, count);
+            Put16(shadow.data() + at + 6, first);
+            Put16(shadow.data() + at + 8, last);
+            Put16(shadow.data() + at + 10, material);
+        }
+        if (dropped) group.notes.push_back(std::to_string(dropped) + " shadow batches (MOBS) outside the group's indices or vertices, dropped");
+        if (!shadow.empty()) w.Chunk(Tag("SXSB"), shadow);
     }
     Put32(header.data() + 8, flags);
 

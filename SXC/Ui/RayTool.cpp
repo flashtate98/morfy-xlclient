@@ -258,6 +258,30 @@ namespace {
             }
         }
 
+        // Retail's shadow batches (MOBS): which one casts this triangle into the sun's shadow, if any.
+        if (group->m_sxcShadowBatchCount) {
+            int32_t casting = -1;
+
+            for (uint32_t i = 0; i < group->m_sxcShadowBatchCount; i++) {
+                const CMapObjGroup::SxcShadowBatch& shadow = group->m_sxcShadowBatches[i];
+
+                if (index >= shadow.indexStart && index < shadow.indexStart + shadow.indexCount) {
+                    casting = static_cast<int32_t>(i);
+                    break;
+                }
+            }
+
+            const SMOMaterial* material = poly.m_materialId < mapObj->m_materialsCount ? &mapObj->m_materialList[poly.m_materialId] : nullptr;
+
+            if (casting >= 0) {
+                Line(out, "shadow batch %d of %u (MOBS), material %u", casting, group->m_sxcShadowBatchCount, group->m_sxcShadowBatches[casting].material);
+            } else if (material && material->m_blendMode == 2 && !(material->m_flags & 0x100)) {
+                Line(out, "in no shadow batch of %u (MOBS); blended: casts through the alpha key's test", group->m_sxcShadowBatchCount);
+            } else {
+                Line(out, "in no shadow batch of %u (MOBS): casts no sun shadow", group->m_sxcShadowBatchCount);
+            }
+        }
+
         if (poly.m_materialId < mapObj->m_materialsCount) {
             SMOMaterial& material = mapObj->m_materialList[poly.m_materialId];
             const MapObjCata::ShaderNote note = MapObjCata::Note(material);
@@ -562,6 +586,28 @@ namespace {
         return drawn;
     }
 
+    // A group's name only when that group is loaded: CMapObj::GetGroupName reads the group unchecked, and while a
+    // teleport loads the overlay still draws, with the old WMO's groups gone (crash in Crestfall, 2026-11-27).
+    const char* LoadedGroupName(const CMapObj* obj, uint32_t index) {
+        if (!obj || !obj->m_isGroupLoaded || index >= static_cast<uint32_t>(std::min(obj->m_groupInfoCount, 512))) {
+            return nullptr;
+        }
+
+        const CMapObjGroup* group = obj->m_mapObjGroupArray[index];
+        return group && (group->m_unkLoadedFlag & 1) ? group->m_groupName : nullptr;
+    }
+
+    // Whether a placement is still in the map's list (the viewer's placement outlives its unloading by a frame or more).
+    bool StillPlaced(const CMapObjDef* wanted) {
+        for (CMapObjDef* def = CMap::mapObjDefHash.m_fulllist.Head(); def; def = CMap::mapObjDefHash.m_fulllist.Next(def)) {
+            if (def == wanted) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // WMO portals (MOPT/MOPR) as surfaces over the world: each portal once, from the side the camera is on, coloured by
     // the group it leads into - pink an exterior group, yellow an interior one - with the target group's number and name
     // when near. Loaded groups of the placed WMOs within the radius. 3.3.5's walk looks through a portal only from the
@@ -649,7 +695,7 @@ namespace {
                     float lx, ly;
 
                     if (g_portalLabels && mx * mx + my * my + mz * mz < 80.0f * 80.0f && SXC::WorldApi::ToWindow(mid.x, mid.y, mid.z, lx, ly)) {
-                        const char* name = obj->GetGroupName(ref.m_groupIndex);
+                        const char* name = LoadedGroupName(obj, ref.m_groupIndex);
                         char label[160];
                         std::snprintf(label, sizeof label, "portal %u: %d -> %u %s", ref.m_portalIndex, g, ref.m_groupIndex, name ? name : "");
                         const ImVec2 at(lx * size.x, ly * size.y);
@@ -850,10 +896,10 @@ namespace SXC::RayTool {
 
         // Where 3.3.5 thinks the camera is (CWorldScene::LocateViewer3: the first WMO face straight below it). Inside an
         // interior group, the outside is only drawn through that group's portals.
-        if (CMapObjDef* viewer = CWorldScene::s_viewerMapObjDef; viewer && viewer->m_owner && CWorldScene::s_viewerMapObjGroups.m_count) {
+        if (CMapObjDef* viewer = CWorldScene::s_viewerMapObjDef; viewer && CWorldScene::s_viewerMapObjGroups.m_count && StillPlaced(viewer) && viewer->m_owner) {
             CMapObj* mapObj = viewer->m_owner;
             const uint32_t groupNum = CWorldScene::s_viewerMapObjGroups.m_data[0];
-            const char* groupName = mapObj->GetGroupName(static_cast<int32_t>(groupNum));
+            const char* groupName = LoadedGroupName(mapObj, groupNum);
             const char* file = std::strrchr(mapObj->m_wmoName, '\\');
             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "camera counts as inside %s, group %u%s%s%s", file ? file + 1 : mapObj->m_wmoName,
                                groupNum, groupName ? " (" : "", groupName ? groupName : "", groupName ? ")" : "");

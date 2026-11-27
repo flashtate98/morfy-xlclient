@@ -240,6 +240,18 @@ class CMapObjGroup {
     uint32_t m_sxcQueryStart = 0;
     const uint32_t* m_sxcQueryTypes = nullptr;
     uint32_t m_sxcQueryCount = 0;
+    // SXC: retail's shadow batches (MOBS, as Retail::PrepareWmoGroup's SXSB), into the file; the sun's shadow draws
+    // them instead of the batches (CMapObj::RenderMapObjGroupsShadowMap).
+    struct SxcShadowBatch {
+        uint32_t indexStart;
+        uint16_t indexCount;
+        uint16_t vertexStart;
+        uint16_t vertexEnd;
+        uint16_t material;
+    };
+    static_assert(sizeof(SxcShadowBatch) == 12, "SXSB entries are 12 bytes");
+    const SxcShadowBatch* m_sxcShadowBatches = nullptr;
+    uint32_t m_sxcShadowBatchCount = 0;
 
     CMapObjGroup();
     ~CMapObjGroup();

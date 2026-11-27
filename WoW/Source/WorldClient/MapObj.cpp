@@ -3896,6 +3896,91 @@ void CMapObj::RenderMapObjGroupsShadowMap(void* groups, uint32_t count, void* gr
         group->SetVertexVB();
         CShaderEffect::UpdateWorldViewMatrix();
 
+        // SXC: a retail group by retail's rule ([Wmo] ShadowBatches): its shadow batches (MOBS) where it has them -
+        // the opaque batches merged, untextured; alpha-keyed ones with their texture - else its own batches. MOBS
+        // leaves the alpha-blended batches out, but they aren't all glass: the Dragonmaw blacksmith's dragonskin roof is
+        // one (blend 2, solid but for ragged edges; with none it cast nothing, Seyri 2026-11-28). So blend-2 batches
+        // are drawn from MOBA with the alpha key's test (a solid tarp casts, its edges ragged; half-clear glass doesn't)
+        // [ours, not confirmed against retail]; additive and other blends and materials flagged 0x100 cast nothing.
+        // 3.3.5's loop below draws every batch, blended ones as solid panes.
+        const bool retailRule = mapObj->SxcRetail() && SXC::Wmo::ShadowBatches();
+        const auto drawBlended = [&]() {
+            CShaderEffect::SetAlphaRef(0.87843138f);
+            constants[3] = 0.87843138f;
+            g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 2, constants, 1);
+
+            for (int32_t j = 0; j < group->m_batchListCount; j++) {
+                const SMOBatch& smoBatch = group->m_batchList[j];
+                SMOMaterial& material = mapObj->m_materialList[smoBatch.m_material];
+
+                if (material.m_blendMode != 2 || (material.m_flags & 0x100)) {
+                    continue;
+                }
+
+                CGxTex* gxTex = TextureGetGxTex(material.Textures()[0], 0, nullptr);
+
+                if (!gxTex) {
+                    continue;
+                }
+
+                g_theGxDevicePtr->RsSet(GxRs_Texture0, gxTex);
+                CGxBatch batch;
+                batch.m_primType = GxPrim_Triangles;
+                batch.m_start = smoBatch.m_indexStart;
+                batch.m_count = smoBatch.m_indexCount;
+                batch.m_minIndex = smoBatch.m_vertexStart;
+                batch.m_maxIndex = smoBatch.m_vertexEnd;
+                g_theGxDevicePtr->Draw(&batch, 1);
+            }
+        };
+
+        if (retailRule && group->m_sxcShadowBatchCount) {
+            CShaderEffect::SetDefaultShaders(0);
+
+            for (uint32_t j = 0; j < group->m_sxcShadowBatchCount; j++) {
+                const CMapObjGroup::SxcShadowBatch& shadow = group->m_sxcShadowBatches[j];
+
+                if (shadow.material >= static_cast<uint32_t>(mapObj->m_materialsCount) ||
+                    shadow.indexStart + shadow.indexCount > static_cast<uint32_t>(group->m_indicesCount)) {
+                    continue;
+                }
+
+                SMOMaterial& material = mapObj->m_materialList[shadow.material];
+
+                if (material.m_blendMode >= 2 || (material.m_flags & 0x100)) {
+                    continue;
+                }
+
+                if (material.m_blendMode == 1) {
+                    CGxTex* gxTex = TextureGetGxTex(material.Textures()[0], 0, nullptr);
+
+                    if (!gxTex) {
+                        continue;
+                    }
+
+                    CShaderEffect::SetAlphaRef(0.87843138f);
+                    g_theGxDevicePtr->RsSet(GxRs_Texture0, gxTex);
+                    constants[3] = 0.87843138f;
+                } else {
+                    CShaderEffect::SetAlphaRef(0.0f);
+                    GxRsSet(GxRs_Texture0, 0);
+                    constants[3] = 0.0f;
+                }
+
+                g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 2, constants, 1);
+                CGxBatch batch;
+                batch.m_primType = GxPrim_Triangles;
+                batch.m_start = shadow.indexStart;
+                batch.m_count = shadow.indexCount;
+                batch.m_minIndex = shadow.vertexStart;
+                batch.m_maxIndex = shadow.vertexEnd;
+                g_theGxDevicePtr->Draw(&batch, 1);
+            }
+
+            drawBlended();
+            continue;
+        }
+
         if (group->m_unkLoadedFlag & 0x4) {
             CShaderEffect::SetAlphaRef(0.0f);
             CShaderEffect::SetDefaultShaders(0);
@@ -3918,6 +4003,12 @@ void CMapObj::RenderMapObjGroupsShadowMap(void* groups, uint32_t count, void* gr
         for (int32_t j = 0; j < group->m_batchListCount; j++) {
             SMOBatch& smoBatch = group->m_batchList[j];
             SMOMaterial& material = mapObj->m_materialList[smoBatch.m_material];
+
+            // (Retail's rule: blend-2 batches after the loop, alpha-tested; other blends and 0x100 cast nothing.)
+            if (retailRule && (material.m_blendMode >= 2 || (material.m_flags & 0x100))) {
+                continue;
+            }
+
             CGxTex* gxTex = TextureGetGxTex(material.Textures()[0], 0, nullptr);
 
             if (!gxTex) {
@@ -3934,6 +4025,10 @@ void CMapObj::RenderMapObjGroupsShadowMap(void* groups, uint32_t count, void* gr
             batch.m_minIndex = smoBatch.m_vertexStart;
             batch.m_maxIndex = smoBatch.m_vertexEnd;
             g_theGxDevicePtr->Draw(&batch, 1);
+        }
+
+        if (retailRule) {
+            drawBlended();
         }
     }
 

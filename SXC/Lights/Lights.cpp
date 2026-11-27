@@ -1157,7 +1157,8 @@ namespace {
     // drawn once into a slot; kept while the light stays within kShadowMoved of where it was drawn and
     // its surroundings don't change (a signature of the groups and chunks it reaches, rechecked every
     // few seconds: a WMO group or a chunk finishing loading). WMO faces that only collide (no material),
-    // are see-through (blended materials: windows) or whose material says so (flag 0x100) cast nothing.
+    // are additive or whose material says so (flag 0x100) cast nothing; alpha-keyed and blended ones cast
+    // through their texture (glass mostly under the cut, a blended tarp roof solid).
     // Models cast nothing.
     std::vector<uint32_t> s_lightFound;   // per drawn light: its index in s_found
 
@@ -1292,8 +1293,10 @@ namespace {
 
             // (Material flag 0x100: casts no shadow, as Cataclysm's sun shadow skips it - the casino's grates, 24 materials
             // in patch-V's retail WMOs.)
+            // Alpha-blended materials (2) cast through their texture like alpha-keyed ones (a dragonskin roof is blended
+            // but solid; glass is mostly under the cut); additive and the other blends cast nothing.
             if (poly.m_materialId == SMOPoly::kNoMaterial || poly.m_materialId >= static_cast<uint32_t>(obj->m_materialsCount) ||
-                (obj->m_materialList && (obj->m_materialList[poly.m_materialId].m_blendMode >= 2 ||
+                (obj->m_materialList && (obj->m_materialList[poly.m_materialId].m_blendMode >= 3 ||
                                          (obj->m_materialList[poly.m_materialId].m_flags & 0x100)))) {
                 return false;
             }
@@ -1573,9 +1576,32 @@ namespace {
                 CMapObjGroup* group = obj->GetGroup(defGroup->m_groupNum, 0);
                 h = Mix(h, group ? reinterpret_cast<uintptr_t>(group) : 2);
 
+                // Alpha-keyed and blended materials cast through their texture (cut at half opaque, as the models'):
+                // the texture per material, its readiness in the signature (a map drawn before it loaded is drawn
+                // again); a triangle whose texture isn't there yet casts nothing rather than a solid blob.
+                static std::vector<CGxTex*> materialTexture;
+                materialTexture.assign(obj->m_materialList ? static_cast<size_t>(std::max(obj->m_materialsCount, 0)) : 0, nullptr);
+
+                for (int32_t b = 0; group && b < group->m_batchListCount; b++) {
+                    const uint32_t m = group->m_batchList[b].m_material;
+
+                    if (m >= materialTexture.size() || obj->m_materialList[m].m_blendMode < 1 || obj->m_materialList[m].m_blendMode > 2) {
+                        continue;
+                    }
+
+                    if (!materialTexture[m]) {
+                        materialTexture[m] = TextureGetGxTex(obj->m_materialList[m].Textures()[0], 0, nullptr);
+                    }
+
+                    h = Mix(h, materialTexture[m] ? 5 : 6);
+                }
+
                 if (!g.out || !group || !group->m_vertexList || !group->m_indices || !group->m_polyList || group->m_vertexListCount <= 0) {
                     continue;
                 }
+
+                const C2Vector* uvs = group->m_textureVertexList;
+                const uint32_t uvCount = uvs ? static_cast<uint32_t>(std::max(group->m_textureVertexListCount, 0)) : 0;
 
                 // The triangles of the cells the light's sphere reaches (GroupIndex; casting ones only), each once.
                 const C3Vector* local = group->m_vertexList;
@@ -1608,7 +1634,23 @@ namespace {
                                 index.stamp[t] = index.query;
                                 const uint16_t* i = &group->m_indices[t * 3];
 
-                                if (TriangleReaches(local[i[0]], local[i[1]], local[i[2]], localCentre, localRadius)) {
+                                if (!TriangleReaches(local[i[0]], local[i[1]], local[i[2]], localCentre, localRadius)) {
+                                    continue;
+                                }
+
+                                const uint32_t m = group->m_polyList[t].m_materialId;
+                                const uint16_t blend = m < materialTexture.size() ? obj->m_materialList[m].m_blendMode : 0;
+
+                                if (blend == 1 || blend == 2) {
+                                    CGxTex* texture = materialTexture[m];
+
+                                    if (!texture || i[0] >= uvCount || i[1] >= uvCount || i[2] >= uvCount) {
+                                        continue;
+                                    }
+
+                                    const C2Vector uv[3] = { uvs[i[0]], uvs[i[1]], uvs[i[2]] };
+                                    g.Add(local[i[0]] * def->m_mat, local[i[1]] * def->m_mat, local[i[2]] * def->m_mat, texture, uv);
+                                } else {
                                     g.Add(local[i[0]] * def->m_mat, local[i[1]] * def->m_mat, local[i[2]] * def->m_mat);
                                 }
                             }

@@ -177,6 +177,16 @@ namespace SXC::Wmo {
         return s_setting.Get();
     }
 
+    bool ShadowBatches() {
+        static SXC::Settings::Int s_setting("Wmo", "ShadowBatches", 1, 0, 1, "WMOs: retail shadow batches",
+            "How the sun's shadow draws a retail WMO. 1: its shadow batches (MOBS: the opaque batches merged into one draw, "
+            "alpha-keyed ones apart) or else its batches, plus its alpha-blended batches through the alpha key's test (a "
+            "solid tarp roof casts with ragged edges, half-clear glass casts nothing); additive glows and materials flagged "
+            "to cast none (0x100) cast nothing. 0: 3.3.5's way - one draw for a group of only opaque batches, else every "
+            "batch, blended ones as solid panes. Stock WMOs keep 3.3.5's way.");
+        return s_setting.Get() != 0;
+    }
+
     bool Drawing(uint32_t& shader, uint32_t& materialBlend, const void*& group) {
         shader = s_shader;
         materialBlend = s_materialBlend;

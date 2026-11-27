@@ -22,6 +22,12 @@
 #include "WoW/Source/WorldClient/MapObjDef.h"
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Services/AsyncFile.h"
+#include "SXC/Wmo/Wmo.h"
+
+// SXC: the ambient the group lights with - retail's own for the group (MDAL) where it has one, else the root's (MOHD).
+const CImVector& CMapObjGroup::SxcAmbient() const {
+    return this->m_sxcHasAmbient && SXC::Wmo::GroupAmbient() ? this->m_sxcAmbient : this->m_parent->m_argbColor;
+}
 
 // STATIC: 0x00AEEE58
 VBBList CMapObjGroup::vertexVBList;
@@ -2393,7 +2399,7 @@ bool CMapObjGroup::GetFacesForLinking(C3Segment& seg, float* t0, int32_t* face0,
 // OFFSET: 0x007C7FE0
 bool CMapObjGroup::QueryLighting(const C3Vector& point, uint16_t face, CImVector* color, uint8_t* flag) {
     if (face >= static_cast<uint32_t>(this->m_polyListSize)) {
-        *color = this->m_parent->m_argbColor;
+        *color = this->SxcAmbient();   // SXC: the group's own ambient (MDAL) where it has one; the root's in 3.3.5
         *flag = 0;
         return true;
     }
@@ -2467,9 +2473,10 @@ bool CMapObjGroup::QueryLighting(const C3Vector& point, uint16_t face, CImVector
     CMapObj* parent = this->m_parent;
 
     if (parent->m_header->m_flags & 0x2) {
-        r += parent->m_argbColor.r;
-        g += parent->m_argbColor.g;
-        b += parent->m_argbColor.b;
+        const CImVector& ambient = this->SxcAmbient();   // SXC: the group's own (MDAL) where it has one; the root's in 3.3.5
+        r += ambient.r;
+        g += ambient.g;
+        b += ambient.b;
     }
 
     color->r = r >= 0xFF ? 0xFF : static_cast<uint8_t>(r);

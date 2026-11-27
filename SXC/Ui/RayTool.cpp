@@ -235,6 +235,17 @@ namespace {
         Line(out, "group %u %s, flags 0x%08x (%s)", groupNum, group->m_groupName ? group->m_groupName : "",
             static_cast<uint32_t>(group->m_flags), (group->m_flags & 0x2000) ? "interior" : (group->m_flags & 0x8) ? "exterior" : "neither");
 
+        // The ambient its interior lights with: the WMO's (MOHD), or the group's own (MDAL) where it has one.
+        const CImVector& rootAmbient = mapObj->m_argbColor;
+
+        if (group->m_sxcHasAmbient) {
+            const CImVector& own = group->m_sxcAmbient;
+            Line(out, "ambient: the group's own %u,%u,%u (MDAL; the WMO's %u,%u,%u)%s", own.r, own.g, own.b, rootAmbient.r, rootAmbient.g,
+                rootAmbient.b, SXC::Wmo::GroupAmbient() ? "" : " - off, the WMO's used");
+        } else {
+            Line(out, "ambient: the WMO's %u,%u,%u (MOHD)", rootAmbient.r, rootAmbient.g, rootAmbient.b);
+        }
+
         const SMOPoly& poly = group->m_polyList[face];
         Line(out, "triangle %u (%s), face flags 0x%04x, material %u of %d", face,
             drawn ? "the nearest drawn one" : g_drawnFaces ? "collision; no drawn one on the ray" : "collision",

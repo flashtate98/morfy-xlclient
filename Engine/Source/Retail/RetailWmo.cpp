@@ -115,14 +115,14 @@ std::string ArchiveName(std::string path) {
 // Chunks of retail roots and groups 3.3.5 has no use for yet, named so the log says what isn't drawn.
 // (MNLD, the dynamic lights, goes on to our point lights; MNLR, a group's references into it, isn't needed.)
 // TODO(modern-wmos): MNLR's use (which group a light lights), MAVG/MAVD/MAVR ambient volumes, MOLV,
-// MFED, MGI2, MDDI/MDDL, MOMX, MOPE, MPVD/MBVD and their group refs, MDAL,
+// MFED, MGI2, MDDI/MDDL, MOMX, MOPE, MPVD/MBVD and their group refs,
 // MOLP/MOLS/MLSS/MLSP/MLSK (light points and shadows), MOTA, MFVR, MOP2.
 const std::set<uint32_t> kRootCarried = {Tag("MVER"), Tag("MOHD"), Tag("MOTX"), Tag("MOMT"), Tag("MOGN"), Tag("MOGI"), Tag("MOSB"),
     Tag("MOSI"), Tag("MOPV"), Tag("MOPT"), Tag("MOPR"), Tag("MOVV"), Tag("MOVB"), Tag("MOLT"), Tag("MODS"), Tag("MODN"), Tag("MODI"),
     Tag("MODD"), Tag("MFOG"), Tag("MCVP"), Tag("GFID"), Tag("MNLD"), Tag("MOUV")};
 const std::set<uint32_t> kGroupCarried = {Tag("MOPY"), Tag("MPY2"), Tag("MOVI"), Tag("MOVX"), Tag("MOVT"), Tag("MONR"), Tag("MOTV"),
     Tag("MOBA"), Tag("MOLR"), Tag("MODR"), Tag("MOBN"), Tag("MOBR"), Tag("MOCV"), Tag("MLIQ"), Tag("MORI"), Tag("MORB"), Tag("MOGX"),
-    Tag("MOQG"), Tag("MOBS")};
+    Tag("MOQG"), Tag("MOBS"), Tag("MDAL")};
 
 void NoteLeftOut(const std::vector<Chunk>& chunks, const std::set<uint32_t>& carried, std::vector<std::string>& notes) {
     std::set<std::string> left;
@@ -479,6 +479,14 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
         }
         if (dropped) group.notes.push_back(std::to_string(dropped) + " shadow batches (MOBS) outside the group's indices or vertices, dropped");
         if (!shadow.empty()) w.Chunk(Tag("SXSB"), shadow);
+    }
+    // The group's own ambient colour (MDAL, BGRA as MOHD's), in place of the root's for this group; alpha 255 reads as
+    // "the root's" (Seyri's reading). In patch-V [confirmed, 2026-11-28] 699 of 714 are white with alpha 255 (likely
+    // the exporter's default; a white ambient would wash every room out), the 15 set ones (caves, mines, the Kul Tiras
+    // ship, the garrison inn) alpha 0 - one equal to its root's colour, so a replacement, not a multiplier - and no
+    // flag of their own (flags2 0). As SXAL, the set ones only.
+    if (const Chunk* mdal = Find(chunks, Tag("MDAL")); mdal && mdal->size >= 4 && mdal->data[3] != 0xFF) {
+        w.Chunk(Tag("SXAL"), mdal->data, 4);
     }
     Put32(header.data() + 8, flags);
 

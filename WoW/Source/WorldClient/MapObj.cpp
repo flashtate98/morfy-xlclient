@@ -960,7 +960,7 @@ void CMapObjGroup::SetLighting(CMapObjGroup* group, uint32_t mode) {
             break;
 
         case 3: {
-            CImVector& color = group->m_parent->m_argbColor;
+            const CImVector& color = group->SxcAmbient();   // SXC: the group's own (MDAL) where it has one; the root's in 3.3.5
             ambient = C3Vector(color.r * 0.0039215689f, color.g * 0.0039215689f, 0.0039215689f * color.b);
             break;
         }

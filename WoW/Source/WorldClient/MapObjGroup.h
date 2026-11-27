@@ -252,6 +252,11 @@ class CMapObjGroup {
     static_assert(sizeof(SxcShadowBatch) == 12, "SXSB entries are 12 bytes");
     const SxcShadowBatch* m_sxcShadowBatches = nullptr;
     uint32_t m_sxcShadowBatchCount = 0;
+    // SXC: retail's own ambient colour for the group (MDAL, as Retail::PrepareWmoGroup's SXAL: only real colours),
+    // and the ambient the group lights with: its own where it has one ([Wmo] GroupAmbient), else the root's.
+    bool m_sxcHasAmbient = false;
+    CImVector m_sxcAmbient = {};
+    const CImVector& SxcAmbient() const;
 
     CMapObjGroup();
     ~CMapObjGroup();

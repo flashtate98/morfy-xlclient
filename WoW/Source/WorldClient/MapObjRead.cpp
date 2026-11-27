@@ -767,6 +767,7 @@ void CMapObjGroup::Create() {
         this->m_sxcQueryCount = 0;
         this->m_sxcShadowBatches = nullptr;
         this->m_sxcShadowBatchCount = 0;
+        this->m_sxcHasAmbient = false;
 
         while (at + 8 <= end) {
             const uint32_t token = *reinterpret_cast<const uint32_t*>(at);
@@ -792,6 +793,9 @@ void CMapObjGroup::Create() {
             } else if (token == 0x53585342 && size >= 12) {   // 'SXSB': shadow batches (MOBS)
                 this->m_sxcShadowBatches = reinterpret_cast<const SxcShadowBatch*>(at + 8);
                 this->m_sxcShadowBatchCount = size / 12;
+            } else if (token == 0x5358414C && size >= 4) {   // 'SXAL': the group's own ambient (MDAL)
+                std::memcpy(&this->m_sxcAmbient, at + 8, 4);
+                this->m_sxcHasAmbient = true;
             }
 
             at += 8 + size;

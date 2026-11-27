@@ -187,6 +187,14 @@ namespace SXC::Wmo {
         return s_setting.Get() != 0;
     }
 
+    bool GroupAmbient() {
+        static SXC::Settings::Int s_setting("Wmo", "GroupAmbient", 1, 0, 1, "WMOs: group ambient",
+            "Whether a retail WMO group with its own ambient colour (MDAL) lights its interior batches, and units and "
+            "doodads standing in it, with that colour instead of the WMO's (MOHD). Few groups have one (caves, mines, the "
+            "Kul Tiras ship, the garrison inn); 0: the WMO's colour everywhere, as 3.3.5.");
+        return s_setting.Get() != 0;
+    }
+
     bool Drawing(uint32_t& shader, uint32_t& materialBlend, const void*& group) {
         shader = s_shader;
         materialBlend = s_materialBlend;

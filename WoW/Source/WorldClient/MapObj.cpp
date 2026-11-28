@@ -947,6 +947,18 @@ void CMapObjGroup::SetLighting(CMapObjGroup* group, uint32_t mode) {
     DayNight::DNInfo* info = DayNight::GetInfo();
     C3Vector ambient(0.0f, 0.0f, 0.0f);
     C3Vector diffuse(0.0f, 0.0f, 0.0f);
+    // SXC: an interior's ambient volumes, up and down beside the sides (in `ambient`), for our WMO shader (v13, v14;
+    // v13.w = 1 when it has them).
+    auto vec4 = [](float x, float y, float z, float w) {
+        C4Vector v;
+        v.x = x;
+        v.y = y;
+        v.z = z;
+        v.w = w;
+        return v;
+    };
+    C4Vector volumeUp = vec4(0.0f, 0.0f, 0.0f, 0.0f);
+    C4Vector volumeDown = vec4(0.0f, 0.0f, 0.0f, 0.0f);
 
     switch (mode) {
         case 1:
@@ -962,6 +974,13 @@ void CMapObjGroup::SetLighting(CMapObjGroup* group, uint32_t mode) {
         case 3: {
             const CImVector& color = group->SxcAmbient();   // SXC: the group's own (MDAL) where it has one; the root's in 3.3.5
             ambient = C3Vector(color.r * 0.0039215689f, color.g * 0.0039215689f, 0.0039215689f * color.b);
+
+            CImVector volumes[3];
+            if (CMapObj::SxcGroupVolumeAmbient(group, volumes)) {
+                volumeUp = vec4(volumes[0].r / 255.0f, volumes[0].g / 255.0f, volumes[0].b / 255.0f, 1.0f);
+                ambient = C3Vector(volumes[1].r / 255.0f, volumes[1].g / 255.0f, volumes[1].b / 255.0f);
+                volumeDown = vec4(volumes[2].r / 255.0f, volumes[2].g / 255.0f, volumes[2].b / 255.0f, 1.0f);
+            }
             break;
         }
 
@@ -995,6 +1014,8 @@ void CMapObjGroup::SetLighting(CMapObjGroup* group, uint32_t mode) {
             g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 10, &ambientConst.x, 1);
             g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 11, &diffuseConst.x, 1);
             g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 12, &dirConst.x, 1);
+            g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 13, &volumeUp.x, 1);
+            g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 14, &volumeDown.x, 1);
         } else {
             static C4Vector s_unlit = [] {
                 C4Vector unlit;
@@ -3328,47 +3349,54 @@ static const float* DoodadIntensities(const CMapObj* obj, uint32_t& count) {
 }
 
 static SXC::Settings::Bool& AmbientVolumes() {
-    static SXC::Settings::Bool s_setting("Wmo", "AmbientVolumes", true, "WMOs: ambient volumes (doodads)",
+    static SXC::Settings::Bool s_setting("Wmo", "AmbientVolumes", true, "WMOs: ambient volumes",
         "Retail WMOs from Dragonflight on (Undermine, the casino) carry ambient volumes: one for the whole WMO (MAVG), "
         "spheres (MAVD: full inside their start, fading to their end) and boxes (MBVD: full inside, fading over their end "
         "distance outside), listed by the groups they reach (MAVR / MBVR). Each has three colours - with flag 0x1 up, "
-        "sides and down [believed], else the first alone. On: the doodads' ambient comes from them (the WMO-wide one, "
-        "then each volume blended in by its weight; a doodad's single ambient takes up, twice the sides and down, "
-        "averaged). All-black volumes (most of them, Battle for Azeroth's too) are none. Walls not yet. Takes effect "
-        "for WMOs loaded afterwards.");
+        "sides and down [believed], else the first alone. On: the ambient comes from them - the WMO-wide one, then each "
+        "volume blended in by its weight. Walls: evaluated at their group's centre, by the surface's facing (up, sides, "
+        "down), live. Doodads: at their own spot, one colour (up, twice the sides and down, averaged), as they load "
+        "(the Ray panel's Relight WMO doodads redoes it). All-black volumes (most of them, Battle for Azeroth's too) "
+        "are none.");
     return s_setting;
 }
 
-// SXC: an ambient volume's colour for a doodad (one colour, so the three are averaged with the sides doubled), or
-// false when it is all black (none).
-static bool VolumeColor(const uint8_t* colors, uint32_t flags, CImVector& out) {
+// SXC: an ambient volume's three colours - up, sides, down [believed] with flag 0x1, else the first for all three -
+// or false when it is all black (none).
+static bool VolumeColor(const uint8_t* colors, uint32_t flags, CImVector out[3]) {
     CImVector c[3];
     std::memcpy(c, colors, 12);
     const bool three = (flags & 0x1) != 0;
-    const int r = three ? (c[0].r + 2 * c[1].r + c[2].r) / 4 : c[0].r;
-    const int g = three ? (c[0].g + 2 * c[1].g + c[2].g) / 4 : c[0].g;
-    const int b = three ? (c[0].b + 2 * c[1].b + c[2].b) / 4 : c[0].b;
 
     if (!c[0].r && !c[0].g && !c[0].b && (!three || (!c[1].r && !c[1].g && !c[1].b && !c[2].r && !c[2].g && !c[2].b))) {
         return false;
     }
 
-    out.r = static_cast<uint8_t>(r);
-    out.g = static_cast<uint8_t>(g);
-    out.b = static_cast<uint8_t>(b);
-    out.a = 0xFF;
+    for (int k = 0; k < 3; k++) {
+        out[k] = three ? c[k] : c[0];
+        out[k].a = 0xFF;
+    }
+
     return true;
 }
 
-// SXC: the ambient the volumes give a doodad at `pos` (the WMO's frame) in `group`, starting from `base`. False when
-// no volume applies.
-static bool VolumeAmbient(const CMapObj* obj, const CMapObjGroup* group, const C3Vector& pos, CImVector base, CImVector& out) {
+// SXC: the ambient the volumes give at `pos` (the WMO's frame) in `group`, starting from `base`: up, sides, down. False
+// when no volume applies.
+static bool VolumeAmbient3(const CMapObj* obj, const CMapObjGroup* group, const C3Vector& pos, CImVector base, CImVector out[3]) {
     bool any = false;
-    float r = base.r, g = base.g, b = base.b;
-    auto blend = [&](const CImVector& c, float w) {
-        r += (c.r - r) * w;
-        g += (c.g - g) * w;
-        b += (c.b - b) * w;
+    float rgb[3][3];
+    for (int k = 0; k < 3; k++) {
+        rgb[k][0] = base.r;
+        rgb[k][1] = base.g;
+        rgb[k][2] = base.b;
+    }
+
+    auto blend = [&](const CImVector* c, float w) {
+        for (int k = 0; k < 3; k++) {
+            rgb[k][0] += (c[k].r - rgb[k][0]) * w;
+            rgb[k][1] += (c[k].g - rgb[k][1]) * w;
+            rgb[k][2] += (c[k].b - rgb[k][2]) * w;
+        }
         any = true;
     };
 
@@ -3376,7 +3404,7 @@ static bool VolumeAmbient(const CMapObj* obj, const CMapObjGroup* group, const C
     if (const uint8_t* mavg = RootChunk(obj, 0x4D415647, size); mavg && size >= 48) {   // 'MAVG'
         uint32_t flags;
         std::memcpy(&flags, mavg + 32, 4);
-        CImVector c;
+        CImVector c[3];
         if (VolumeColor(mavg + 20, flags, c)) {
             blend(c, 1.0f);
         }
@@ -3395,7 +3423,7 @@ static bool VolumeAmbient(const CMapObj* obj, const CMapObjGroup* group, const C
             uint32_t flags;
             std::memcpy(sphere, e, 20);
             std::memcpy(&flags, e + 32, 4);
-            CImVector c;
+            CImVector c[3];
             if (!VolumeColor(e + 20, flags, c)) {
                 continue;
             }
@@ -3425,7 +3453,7 @@ static bool VolumeAmbient(const CMapObj* obj, const CMapObjGroup* group, const C
             uint32_t flags;
             std::memcpy(planes, e, 100);
             std::memcpy(&flags, e + 112, 4);
-            CImVector c;
+            CImVector c[3];
             if (!VolumeColor(e + 100, flags, c)) {
                 continue;
             }
@@ -3444,11 +3472,40 @@ static bool VolumeAmbient(const CMapObj* obj, const CMapObjGroup* group, const C
         }
     }
 
-    out.r = static_cast<uint8_t>(std::min(255.0f, r + 0.5f));
-    out.g = static_cast<uint8_t>(std::min(255.0f, g + 0.5f));
-    out.b = static_cast<uint8_t>(std::min(255.0f, b + 0.5f));
-    out.a = 0xFF;
+    for (int k = 0; k < 3; k++) {
+        out[k].r = static_cast<uint8_t>(std::min(255.0f, rgb[k][0] + 0.5f));
+        out[k].g = static_cast<uint8_t>(std::min(255.0f, rgb[k][1] + 0.5f));
+        out[k].b = static_cast<uint8_t>(std::min(255.0f, rgb[k][2] + 0.5f));
+        out[k].a = 0xFF;
+    }
+
     return any;
+}
+
+// SXC: a doodad's single ambient from the volumes: up, twice the sides and down, averaged.
+static bool VolumeAmbient(const CMapObj* obj, const CMapObjGroup* group, const C3Vector& pos, CImVector base, CImVector& out) {
+    CImVector c[3];
+    if (!VolumeAmbient3(obj, group, pos, base, c)) {
+        return false;
+    }
+
+    out.r = static_cast<uint8_t>((c[0].r + 2 * c[1].r + c[2].r) / 4);
+    out.g = static_cast<uint8_t>((c[0].g + 2 * c[1].g + c[2].g) / 4);
+    out.b = static_cast<uint8_t>((c[0].b + 2 * c[1].b + c[2].b) / 4);
+    out.a = 0xFF;
+    return true;
+}
+
+// SXC: a group's walls' ambient from the volumes (CMapObjGroup::SetLighting, mode 3), at the group's centre: up, sides,
+// down for our WMO shader (v13, v10, v14). False when none applies.
+bool CMapObj::SxcGroupVolumeAmbient(const CMapObjGroup* group, CImVector out[3]) {
+    if (!group || !group->m_parent || !AmbientVolumes().Get() || !group->m_parent->SxcRetail()) {
+        return false;
+    }
+
+    const C3Vector centre((group->m_bbox.b.x + group->m_bbox.t.x) * 0.5f, (group->m_bbox.b.y + group->m_bbox.t.y) * 0.5f,
+                          (group->m_bbox.b.z + group->m_bbox.t.z) * 0.5f);
+    return VolumeAmbient3(group->m_parent, group, centre, group->SxcAmbient(), out);
 }
 
 // SXC: a retail interior doodad's light (see DoodadRetailLight).

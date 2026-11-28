@@ -1749,8 +1749,11 @@ namespace {
     void GatherDoodad(Gathered& g, const CMapBaseObjLink* link, uint32_t& h) {
         CMapDoodadDef* def = static_cast<CMapDoodadDef*>(link->m_owner);
 
-        // The cheap tests before the set (a city's groups link hundreds of doodads each).
-        if (!def || !def->m_model || !BoxReaches(def->m_bbox, g.centre, g.radius) || Holds(def->m_bbox, g.centre, 0.1f) || !g.doodads->insert(def).second) {
+        // The cheap tests before the set (a city's groups link hundreds of doodads each). A hidden doodad (a doodad set
+        // switched off: game objects, transports, the Ray panel's set switch) casts nothing - and leaves the signature,
+        // so the cached map is drawn again.
+        if (!def || !def->m_model || (def->m_flags & MAPOBJ_FLAG_DISABLED) || !BoxReaches(def->m_bbox, g.centre, g.radius) ||
+            Holds(def->m_bbox, g.centre, 0.1f) || !g.doodads->insert(def).second) {
             return;
         }
 

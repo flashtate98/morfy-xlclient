@@ -5,6 +5,8 @@
 // shader id, chosen by specialization constants; the engine's registers read here and in Wmo.frag only
 // (the contract on the kb page):
 //   v2..v5    the projection             v10, v11, v12  ambient, direct, the sun's direction (view space)
+//                                        v13, v14       retail's ambient volumes: up, down (v10 then the
+//                                                       sides; v13.w 1 when the group has them; SetLighting)
 //   v6..v9    Cataclysm's two texture    v28, v29       the material's diffuse, emissive
 //             matrices (MapObjCata::     v30            fog: scale, offset, power
 //             ApplyMatrices)             v31..v33       world x view
@@ -90,7 +92,16 @@ void main()
 
     if (kLit)
     {
-        vec3 light = clamp(clamp(dot(-regs.v[12].xyz, n), 0.0, 1.0) * regs.v[11].xyz + regs.v[10].xyz, 0.0, 1.0);
+        // Retail's ambient volumes (v13.w): a hemispheric ambient by the normal in the WMO's frame (+z up) -
+        // the sides' colour (v10) toward up (v13) or down (v14).
+        vec3 ambient = regs.v[10].xyz;
+        if (regs.v[13].w > 0.5)
+        {
+            float up = dot(inNormal, inNormal) > 0.0 ? normalize(inNormal).z : 0.0;
+            ambient = up >= 0.0 ? mix(ambient, regs.v[13].xyz, up) : mix(ambient, regs.v[14].xyz, -up);
+        }
+
+        vec3 light = clamp(clamp(dot(-regs.v[12].xyz, n), 0.0, 1.0) * regs.v[11].xyz + ambient, 0.0, 1.0);
         colour.rgb = clamp(regs.v[28].xyz * light + inColor0.rgb + regs.v[29].xyz, 0.0, 1.0);
         colour.a = clamp(inColor0.a, 0.0, 1.0);
     }

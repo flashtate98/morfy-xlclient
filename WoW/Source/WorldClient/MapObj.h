@@ -251,6 +251,8 @@ class CMapObj : public CMapObjIndex, public TSHashObject<CMapObj, HASHKEY_NONE> 
     static void CreateRef(CMapObj* mapObj, CMapObjDef* mapObjDef, CMapObjDefGroup* listingGroup, uint16_t doodadRef, int32_t overrideSet, bool fixGroups);
     // SXC: shows one doodad set of a placed WMO beside set 0, hiding the others (the tools' switch).
     static bool SxcShowDoodadSet(CMapObjDef* def, uint32_t set);
+    // SXC: a retail group's walls' ambient from its ambient volumes: up, sides, down; false when none applies.
+    static bool SxcGroupVolumeAmbient(const CMapObjGroup* group, CImVector out[3]);
 };
 
 // A batch as the file stores it (MOBA, 24 bytes). Since Legion, flag 0x2 puts a material past 255 at bytes 10-11,

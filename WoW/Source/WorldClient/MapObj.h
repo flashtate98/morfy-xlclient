@@ -247,6 +247,10 @@ class CMapObj : public CMapObjIndex, public TSHashObject<CMapObj, HASHKEY_NONE> 
     bool SxcRetail() const;
     // SXC: lights every placed WMO's interior doodads again with the current settings; the number lit.
     static uint32_t SxcRelightDoodads();
+    // SXC: one placement of a group's doodad list, as CreateRefs makes it.
+    static void CreateRef(CMapObj* mapObj, CMapObjDef* mapObjDef, CMapObjDefGroup* listingGroup, uint16_t doodadRef, int32_t overrideSet, bool fixGroups);
+    // SXC: shows one doodad set of a placed WMO beside set 0, hiding the others (the tools' switch).
+    static bool SxcShowDoodadSet(CMapObjDef* def, uint32_t set);
 };
 
 // A batch as the file stores it (MOBA, 24 bytes). Since Legion, flag 0x2 puts a material past 255 at bytes 10-11,

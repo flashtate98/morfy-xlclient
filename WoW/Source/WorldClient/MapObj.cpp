@@ -3636,36 +3636,119 @@ void CMapObj::CreateRefs(CMapObj* mapObj, CMapObjGroup* mapObjGroup, CMapObjDef*
             }
         }
 
-        SMODoodadDef* doodadDef = &mapObj->m_doodadDefList[doodadRef];
-
-        // SXC: listed by the wrong group: drawn and lit with the group it stands in.
-        if (fixGroups) {
-            if (CMapObjDefGroup* holder = DoodadHolder(mapObj, mapObjDef, listingGroup->m_groupNum, doodadRef, doodadDef->m_position)) {
-                mapObjDefGroup = holder;
-            }
-        }
-
-        CMapDoodadDef* mapDoodadDef = CMap::CreateDoodadDef(doodadRef, doodadDef, &mapObj->m_doodadNameList[doodadDef->m_flags & 0xFFFFFF], mapObjDef->m_hashval + 1, &mapObjDef->m_mat, static_cast<uint16_t>(overrideSet));
-        mapDoodadDef->m_sxcDoodadRef = doodadRef;   // SXC: for SxcRelightDoodads
-        CMapBaseObjLink* link = CMap::AllocBaseObjLink(mapDoodadDef);
-        link->m_ref = mapObjDefGroup;
-
-        if (overrideSet) {
-            mapObjDefGroup->m_doodadDefLinkList.LinkToHead(link);
-        } else {
-            mapObjDefGroup->m_doodadDefLinkList.LinkToTail(link);
-        }
-
-        if (!(mapObjDefGroup->m_flags & 0x2) || (mapDoodadDef->m_flags & 0x4)) {
-            mapDoodadDef->m_diffuseLightScale = 1.0f;
-            mapDoodadDef->m_flags = static_cast<MapObjFlag>((mapDoodadDef->m_flags & ~0x2) | 0x4);
-        } else {
-            mapDoodadDef->m_flags = static_cast<MapObjFlag>(mapDoodadDef->m_flags | 0x2);
-            LightUnlitDoodad(mapDoodadDef, doodadDef, doodadRef, mapObj, mapObjDef, mapObjDefGroup->m_groupNum);
-        }
+        CreateRef(mapObj, mapObjDef, listingGroup, doodadRef, overrideSet, fixGroups);
     }
 
     listingGroup->m_flags = static_cast<MapObjFlag>(listingGroup->m_flags | 0x8);
+}
+
+// One placement of a group's doodad list, as CreateRefs makes it (also the tools' doodad set switch).
+void CMapObj::CreateRef(CMapObj* mapObj, CMapObjDef* mapObjDef, CMapObjDefGroup* listingGroup, uint16_t doodadRef, int32_t overrideSet, bool fixGroups) {
+    CMapObjDefGroup* mapObjDefGroup = listingGroup;
+    SMODoodadDef* doodadDef = &mapObj->m_doodadDefList[doodadRef];
+
+    // SXC: listed by the wrong group: drawn and lit with the group it stands in.
+    if (fixGroups) {
+        if (CMapObjDefGroup* holder = DoodadHolder(mapObj, mapObjDef, listingGroup->m_groupNum, doodadRef, doodadDef->m_position)) {
+            mapObjDefGroup = holder;
+        }
+    }
+
+    CMapDoodadDef* mapDoodadDef = CMap::CreateDoodadDef(doodadRef, doodadDef, &mapObj->m_doodadNameList[doodadDef->m_flags & 0xFFFFFF], mapObjDef->m_hashval + 1, &mapObjDef->m_mat, static_cast<uint16_t>(overrideSet));
+    mapDoodadDef->m_sxcDoodadRef = doodadRef;   // SXC: for SxcRelightDoodads, SxcShowDoodadSet
+    CMapBaseObjLink* link = CMap::AllocBaseObjLink(mapDoodadDef);
+    link->m_ref = mapObjDefGroup;
+
+    if (overrideSet) {
+        mapObjDefGroup->m_doodadDefLinkList.LinkToHead(link);
+    } else {
+        mapObjDefGroup->m_doodadDefLinkList.LinkToTail(link);
+    }
+
+    if (!(mapObjDefGroup->m_flags & 0x2) || (mapDoodadDef->m_flags & 0x4)) {
+        mapDoodadDef->m_diffuseLightScale = 1.0f;
+        mapDoodadDef->m_flags = static_cast<MapObjFlag>((mapDoodadDef->m_flags & ~0x2) | 0x4);
+    } else {
+        mapDoodadDef->m_flags = static_cast<MapObjFlag>(mapDoodadDef->m_flags | 0x2);
+        LightUnlitDoodad(mapDoodadDef, doodadDef, doodadRef, mapObj, mapObjDef, mapObjDefGroup->m_groupNum);
+    }
+}
+
+// SXC: shows one doodad set of a placed WMO beside set 0 (the tools' switch, to look through a WMO's sets). Doodads of
+// the other sets are hidden as stock's SetDoodadsEnabled hides them, never freed (our lights and editors keep pointers
+// to placed doodads); a set shown for the first time is created as its groups would create it. Groups not loaded yet
+// follow m_doodadSet when they load. Returns false when the WMO isn't loaded.
+bool CMapObj::SxcShowDoodadSet(CMapObjDef* def, uint32_t set) {
+    CMapObj* owner = def ? def->m_owner : nullptr;
+    if (!owner || !owner->m_isGroupLoaded || !owner->m_doodadDefList || !owner->m_header || set >= owner->m_doodadSetCount) {
+        return false;
+    }
+
+    const uint32_t groups = def->m_defGroups.m_count == 0xFFFFFFFF ? def->m_defGroups.m_dynamic.m_count : def->m_defGroups.m_count;
+    const uint32_t doodadCount = owner->m_header->m_nDoodadDefs;
+    auto setOf = [&](const CMapDoodadDef* doodad) {
+        return doodad->m_sxcDoodadRef < doodadCount ? owner->GetDoodadSet(doodad->m_sxcDoodadRef) : -1;
+    };
+
+    // Is the set there already (in any loaded group)?
+    bool present = set == 0;
+    for (uint32_t g = 0; g < groups && !present; g++) {
+        CMapObjDefGroup* defGroup = def->m_defGroups[g];
+        for (CMapBaseObjLink* link = defGroup ? defGroup->m_doodadDefLinkList.Head() : nullptr; link && !present; link = defGroup->m_doodadDefLinkList.Next(link)) {
+            present = setOf(static_cast<CMapDoodadDef*>(link->m_owner)) == static_cast<int32_t>(set);
+        }
+    }
+
+    if (!present) {
+        const bool fixGroups = FixDoodadGroups().Get();
+        for (uint32_t g = 0; g < groups; g++) {
+            CMapObjDefGroup* defGroup = def->m_defGroups[g];
+            CMapObjGroup* group = defGroup ? owner->GetGroup(static_cast<int32_t>(defGroup->m_groupNum), 0) : nullptr;
+            if (!group || !(defGroup->m_flags & 0x8)) {
+                continue;   // its doodads aren't made yet: it makes them by m_doodadSet when it loads
+            }
+
+            for (int32_t i = 0; i < group->m_doodadRefListCount; i++) {
+                const uint16_t ref = group->m_doodadRefList[i];
+                if (ref < doodadCount && owner->GetDoodadSet(ref) == static_cast<int32_t>(set)) {
+                    CreateRef(owner, def, defGroup, ref, static_cast<int32_t>(set), fixGroups);
+                }
+            }
+        }
+    }
+
+    def->m_doodadSet = static_cast<int32_t>(set);
+
+    for (uint32_t g = 0; g < groups; g++) {
+        CMapObjDefGroup* defGroup = def->m_defGroups[g];
+        for (CMapBaseObjLink* link = defGroup ? defGroup->m_doodadDefLinkList.Head() : nullptr; link; link = defGroup->m_doodadDefLinkList.Next(link)) {
+            CMapDoodadDef* doodad = static_cast<CMapDoodadDef*>(link->m_owner);
+            const int32_t doodadSet = setOf(doodad);
+            if (doodadSet <= 0 || !doodad->m_model) {
+                continue;   // set 0 always draws
+            }
+
+            const bool hidden = (doodad->m_flags & MAPOBJ_FLAG_DISABLED) != 0;
+            if (doodadSet == static_cast<int32_t>(set) && hidden) {
+                doodad->m_flags = static_cast<MapObjFlag>(doodad->m_flags & ~(MAPOBJ_FLAG_DISABLED | MAPOBJ_FLAG_NO_HITTEST));
+                doodad->m_staticFlags &= ~0xE0u;
+                CMap::LinkDoodadDefToMapObjDefs(doodad, def);
+            } else if (doodadSet != static_cast<int32_t>(set) && !hidden) {
+                // As SetDoodadsEnabled: hidden, and out of every list but its own WMO's groups.
+                doodad->m_flags = static_cast<MapObjFlag>(doodad->m_flags | MAPOBJ_FLAG_DISABLED | MAPOBJ_FLAG_NO_HITTEST);
+                CMapBaseObjLink* next;
+                for (CMapBaseObjLink* parentLink = doodad->m_parentLinkList.Head(); parentLink; parentLink = next) {
+                    next = doodad->m_parentLinkList.Next(parentLink);
+                    CMapBaseObj* parent = parentLink->m_ref;
+                    if (!(parent->m_type & CMapBaseObj::Type_MapObjDefGroup) || parent->m_parentLinkList.Head()->m_ref != def) {
+                        CMap::FreeBaseObjLink(parentLink);
+                    }
+                }
+            }
+        }
+    }
+
+    return true;
 }
 
 // SXC: lights every placed WMO's interior doodads again with the current settings, as CreateRefs does when they load

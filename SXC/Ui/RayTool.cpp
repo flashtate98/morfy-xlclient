@@ -809,7 +809,10 @@ namespace SXC::RayTool {
         ImGuiIO& io = ImGui::GetIO();
         float player[3] = {};
         const bool hasPlayer = Player(player);
-        const bool overUi = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) || ImGui::IsAnyItemActive();
+        // WantCaptureMouse also holds while a popup is open (a combo's list): the readout must not follow the mouse
+        // over the world behind an open list - its lines move the list, and the two chased each other every frame.
+        const bool overUi = io.WantCaptureMouse || ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) || ImGui::IsAnyItemActive() ||
+                            ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
         const ImVec2 mouse = io.MousePos;
         const bool mouseInWindow = mouse.x >= 0.0f && mouse.y >= 0.0f && io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f;
 
@@ -930,6 +933,33 @@ namespace SXC::RayTool {
                                groupNum, groupName ? " (" : "", groupName ? groupName : "", groupName ? ")" : "");
             ImGui::SetItemTooltip("3.3.5 places the camera in the WMO group whose face lies first straight below it. In an interior "
                 "group the outside is drawn only through that group's portals.");
+
+            // The WMO's doodad sets: show one beside set 0, to look through them.
+            if (mapObj->m_isGroupLoaded && mapObj->m_doodadSetList && mapObj->m_doodadSetCount > 1) {
+                const auto setName = [&](uint32_t i) {
+                    char text[64];
+                    const SMODoodadSet& set = mapObj->m_doodadSetList[i];
+                    std::snprintf(text, sizeof(text), "%u %.20s (%u)", i, set.m_name, set.m_count);
+                    return std::string(text);
+                };
+
+                const uint32_t current = static_cast<uint32_t>(viewer->m_doodadSet) < mapObj->m_doodadSetCount ? static_cast<uint32_t>(viewer->m_doodadSet) : 0;
+                ImGui::SetNextItemWidth(260.0f);
+
+                if (ImGui::BeginCombo("doodad set", setName(current).c_str())) {
+                    for (uint32_t i = 0; i < mapObj->m_doodadSetCount; i++) {
+                        if (ImGui::Selectable(setName(i).c_str(), i == current) && i != current) {
+                            CMapObj::SxcShowDoodadSet(viewer, i);
+                        }
+                    }
+
+                    ImGui::EndCombo();
+                }
+
+                ImGui::SetItemTooltip("This WMO's doodad sets. Set 0 (the global doodads) always draws; the chosen set draws beside "
+                    "it. Others are hidden, not freed; a set is made the first time it's chosen. Back to normal when the WMO "
+                    "reloads.");
+            }
         } else {
             ImGui::TextDisabled("camera counts as outside");
         }

@@ -50,6 +50,8 @@ class CMapDoodadDef : public CMapStaticEntity, public TSHashObject<CMapDoodadDef
     CImVector m_sxcAmbientBase = {};
     // Takes the current diffuse and ambient as the doodad's own light and blends them toward the day's by `share`.
     void SxcSetOutdoor(uint8_t share);
+    // SXC: its placement in its WMO's MODD (CMapObj::CreateRefs), so CMapObj::SxcRelightDoodads can light it again.
+    uint16_t m_sxcDoodadRef = 0xFFFF;
 };
 
 #endif

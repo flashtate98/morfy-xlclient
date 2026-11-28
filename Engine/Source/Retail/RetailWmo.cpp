@@ -114,15 +114,16 @@ std::string ArchiveName(std::string path) {
 
 // Chunks of retail roots and groups 3.3.5 has no use for yet, named so the log says what isn't drawn.
 // (MNLD, the dynamic lights, goes on to our point lights; MNLR, a group's references into it, isn't needed.)
-// TODO(modern-wmos): MNLR's use (which group a light lights), MAVG/MAVD/MAVR ambient volumes, MOLV,
+// TODO(modern-wmos): MNLR's use (which group a light lights), MOLV,
 // MFED, MGI2 (lower-detail counts, a density: nothing to use), MDDL, MOMX, MOPE, MPVD/MBVD and their group refs,
 // MOLP/MOLS/MLSS/MLSP/MLSK (light points and shadows), MOTA, MFVR, MOP2.
 const std::set<uint32_t> kRootCarried = {Tag("MVER"), Tag("MOHD"), Tag("MOTX"), Tag("MOMT"), Tag("MOGN"), Tag("MOGI"), Tag("MOSB"),
     Tag("MOSI"), Tag("MOPV"), Tag("MOPT"), Tag("MOPR"), Tag("MOVV"), Tag("MOVB"), Tag("MOLT"), Tag("MODS"), Tag("MODN"), Tag("MODI"),
-    Tag("MODD"), Tag("MFOG"), Tag("MCVP"), Tag("GFID"), Tag("MNLD"), Tag("MOUV"), Tag("MDDI")};
+    Tag("MODD"), Tag("MFOG"), Tag("MCVP"), Tag("GFID"), Tag("MNLD"), Tag("MOUV"), Tag("MDDI"), Tag("MAVG"), Tag("MAVD"),
+    Tag("MBVD")};
 const std::set<uint32_t> kGroupCarried = {Tag("MOPY"), Tag("MPY2"), Tag("MOVI"), Tag("MOVX"), Tag("MOVT"), Tag("MONR"), Tag("MOTV"),
     Tag("MOBA"), Tag("MOLR"), Tag("MODR"), Tag("MOBN"), Tag("MOBR"), Tag("MOCV"), Tag("MLIQ"), Tag("MORI"), Tag("MORB"), Tag("MOGX"),
-    Tag("MOQG"), Tag("MOBS"), Tag("MDAL")};
+    Tag("MOQG"), Tag("MOBS"), Tag("MDAL"), Tag("MAVR"), Tag("MBVR")};
 
 void NoteLeftOut(const std::vector<Chunk>& chunks, const std::set<uint32_t>& carried, std::vector<std::string>& notes) {
     std::set<std::string> left;
@@ -273,6 +274,11 @@ bool PrepareWmoRoot(const std::vector<uint8_t>& raw, const PathOfFileDataId& pat
     // The doodads' colour brightness (MDDI: a float per MODD entry), for CMapObj's retail doodad light. Only with data:
     // its presence says the doodad colours hold just the local light (an empty one, as in 106 roots, says nothing).
     if (const Chunk* mddi = Find(chunks, Tag("MDDI")); mddi && mddi->size) w.Copy(mddi, Tag("MDDI"));
+    // The ambient volumes (kb: modern-wmos 5): the WMO-wide one (MAVG), spheres (MAVD), boxes (MBVD), for CMapObj's
+    // retail doodad light. Most are empty (all black) and read as none.
+    for (const uint32_t tag : {Tag("MAVG"), Tag("MAVD"), Tag("MBVD")}) {
+        if (const Chunk* volumes = Find(chunks, tag); volumes && volumes->size) w.Copy(volumes, tag);
+    }
     // A marker: this root was retail's, for the rules that differ (CMapObj::SxcRetail: antiportals). By the root, not the
     // groups' MPY2: antiportal groups keep a MOPY.
     w.Chunk(Tag("SXRT"), nullptr, 0);
@@ -491,6 +497,9 @@ bool PrepareWmoGroup(const std::vector<uint8_t>& raw, WmoGroup& group, std::stri
     if (const Chunk* mdal = Find(chunks, Tag("MDAL")); mdal && mdal->size >= 4 && mdal->data[3] != 0xFF) {
         w.Chunk(Tag("SXAL"), mdal->data, 4);
     }
+    // The ambient volumes this group lies in (u16 indices into the root's MAVD / MBVD), as SXAR / SXBR.
+    if (const Chunk* mavr = Find(chunks, Tag("MAVR")); mavr && mavr->size >= 2) w.Copy(mavr, Tag("SXAR"));
+    if (const Chunk* mbvr = Find(chunks, Tag("MBVR")); mbvr && mbvr->size >= 2) w.Copy(mbvr, Tag("SXBR"));
     Put32(header.data() + 8, flags);
 
     group.bytes.clear();

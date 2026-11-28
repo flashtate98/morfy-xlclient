@@ -257,6 +257,11 @@ class CMapObjGroup {
     bool m_sxcHasAmbient = false;
     CImVector m_sxcAmbient = {};
     const CImVector& SxcAmbient(bool inside = false) const;
+    // SXC: the root's ambient volumes this group lies in (MAVR / MBVR as SXAR / SXBR): indices into MAVD / MBVD.
+    const uint16_t* m_sxcSphereRefs = nullptr;
+    uint32_t m_sxcSphereRefCount = 0;
+    const uint16_t* m_sxcBoxRefs = nullptr;
+    uint32_t m_sxcBoxRefCount = 0;
 
     CMapObjGroup();
     ~CMapObjGroup();

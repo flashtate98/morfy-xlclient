@@ -245,6 +245,8 @@ class CMapObj : public CMapObjIndex, public TSHashObject<CMapObj, HASHKEY_NONE> 
 
     // SXC: whether this root was retail's (Retail::PrepareWmoRoot's SXRT marker), for the rules that differ (antiportals).
     bool SxcRetail() const;
+    // SXC: lights every placed WMO's interior doodads again with the current settings; the number lit.
+    static uint32_t SxcRelightDoodads();
 };
 
 // A batch as the file stores it (MOBA, 24 bytes). Since Legion, flag 0x2 puts a material past 255 at bytes 10-11,

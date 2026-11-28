@@ -827,6 +827,19 @@ namespace SXC::RayTool {
         ImGui::Checkbox("WMOs: drawn triangles", &g_drawnFaces);
         ImGui::SetItemTooltip("On a WMO, read the nearest drawn triangle along the ray instead of the collision face the ray "
             "stops at (often an invisible collision hull, material 255). Off: the collision face, as before.");
+        ImGui::SameLine();
+
+        static uint32_t s_relit = 0xFFFFFFFF;
+        if (ImGui::Button("Relight WMO doodads")) {
+            s_relit = CMapObj::SxcRelightDoodads();
+        }
+
+        ImGui::SetItemTooltip("Light every placed WMO's interior doodads again with the current settings (doodad light, group "
+            "ambient, ambient volumes) - the doodads' light is otherwise worked out only as a WMO loads.");
+        if (s_relit != 0xFFFFFFFF) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%u relit", s_relit);
+        }
 
         if (g_armed && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
             g_armed = false;

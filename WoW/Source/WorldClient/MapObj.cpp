@@ -3292,38 +3292,178 @@ static SXC::Settings::Int& DoodadRetailLight() {
     return s_setting;
 }
 
-// SXC: a retail root's MDDI (one float per MODD entry; Retail::PrepareWmoRoot copies it only when it has data).
-static const float* DoodadIntensities(const CMapObj* obj, uint32_t& count) {
-    count = 0;
+// SXC: a chunk of a retail root that Retail::PrepareWmoRoot passes on after what 3.3.5 reads (MDDI, the ambient
+// volumes), in the file the map object keeps.
+static const uint8_t* RootChunk(const CMapObj* obj, uint32_t wanted, uint32_t& size) {
+    size = 0;
     const uint8_t* at = static_cast<const uint8_t*>(obj->m_pWmoData);
     const uint8_t* end = at ? at + obj->m_wmoFileSize : nullptr;
 
     while (at && at + 8 <= end) {
-        uint32_t token, size;
+        uint32_t token, length;
         std::memcpy(&token, at, 4);
-        std::memcpy(&size, at + 4, 4);
+        std::memcpy(&length, at + 4, 4);
 
-        if (size > static_cast<size_t>(end - at - 8)) {
+        if (length > static_cast<size_t>(end - at - 8)) {
             break;
         }
 
-        if (token == 0x4D444449) {   // 'MDDI'
-            count = size / 4;
-            return reinterpret_cast<const float*>(at + 8);
+        if (token == wanted) {
+            size = length;
+            return at + 8;
         }
 
-        at += 8 + size;
+        at += 8 + length;
     }
 
     return nullptr;
+}
+
+// SXC: a retail root's MDDI (one float per MODD entry; copied only when it has data).
+static const float* DoodadIntensities(const CMapObj* obj, uint32_t& count) {
+    uint32_t size = 0;
+    const uint8_t* data = RootChunk(obj, 0x4D444449, size);   // 'MDDI'
+    count = size / 4;
+    return reinterpret_cast<const float*>(data);
+}
+
+static SXC::Settings::Bool& AmbientVolumes() {
+    static SXC::Settings::Bool s_setting("Wmo", "AmbientVolumes", true, "WMOs: ambient volumes (doodads)",
+        "Retail WMOs from Dragonflight on (Undermine, the casino) carry ambient volumes: one for the whole WMO (MAVG), "
+        "spheres (MAVD: full inside their start, fading to their end) and boxes (MBVD: full inside, fading over their end "
+        "distance outside), listed by the groups they reach (MAVR / MBVR). Each has three colours - with flag 0x1 up, "
+        "sides and down [believed], else the first alone. On: the doodads' ambient comes from them (the WMO-wide one, "
+        "then each volume blended in by its weight; a doodad's single ambient takes up, twice the sides and down, "
+        "averaged). All-black volumes (most of them, Battle for Azeroth's too) are none. Walls not yet. Takes effect "
+        "for WMOs loaded afterwards.");
+    return s_setting;
+}
+
+// SXC: an ambient volume's colour for a doodad (one colour, so the three are averaged with the sides doubled), or
+// false when it is all black (none).
+static bool VolumeColor(const uint8_t* colors, uint32_t flags, CImVector& out) {
+    CImVector c[3];
+    std::memcpy(c, colors, 12);
+    const bool three = (flags & 0x1) != 0;
+    const int r = three ? (c[0].r + 2 * c[1].r + c[2].r) / 4 : c[0].r;
+    const int g = three ? (c[0].g + 2 * c[1].g + c[2].g) / 4 : c[0].g;
+    const int b = three ? (c[0].b + 2 * c[1].b + c[2].b) / 4 : c[0].b;
+
+    if (!c[0].r && !c[0].g && !c[0].b && (!three || (!c[1].r && !c[1].g && !c[1].b && !c[2].r && !c[2].g && !c[2].b))) {
+        return false;
+    }
+
+    out.r = static_cast<uint8_t>(r);
+    out.g = static_cast<uint8_t>(g);
+    out.b = static_cast<uint8_t>(b);
+    out.a = 0xFF;
+    return true;
+}
+
+// SXC: the ambient the volumes give a doodad at `pos` (the WMO's frame) in `group`, starting from `base`. False when
+// no volume applies.
+static bool VolumeAmbient(const CMapObj* obj, const CMapObjGroup* group, const C3Vector& pos, CImVector base, CImVector& out) {
+    bool any = false;
+    float r = base.r, g = base.g, b = base.b;
+    auto blend = [&](const CImVector& c, float w) {
+        r += (c.r - r) * w;
+        g += (c.g - g) * w;
+        b += (c.b - b) * w;
+        any = true;
+    };
+
+    uint32_t size = 0;
+    if (const uint8_t* mavg = RootChunk(obj, 0x4D415647, size); mavg && size >= 48) {   // 'MAVG'
+        uint32_t flags;
+        std::memcpy(&flags, mavg + 32, 4);
+        CImVector c;
+        if (VolumeColor(mavg + 20, flags, c)) {
+            blend(c, 1.0f);
+        }
+    }
+
+    if (group && group->m_sxcSphereRefCount) {
+        const uint8_t* mavd = RootChunk(obj, 0x4D415644, size);   // 'MAVD'
+        for (uint32_t i = 0; mavd && i < group->m_sxcSphereRefCount; i++) {
+            const uint32_t k = group->m_sxcSphereRefs[i];
+            if ((k + 1) * 48 > size) {
+                continue;
+            }
+
+            const uint8_t* e = mavd + k * 48;
+            float sphere[5];
+            uint32_t flags;
+            std::memcpy(sphere, e, 20);
+            std::memcpy(&flags, e + 32, 4);
+            CImVector c;
+            if (!VolumeColor(e + 20, flags, c)) {
+                continue;
+            }
+
+            const float dx = pos.x - sphere[0], dy = pos.y - sphere[1], dz = pos.z - sphere[2];
+            const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const float start = sphere[3], end = sphere[4];
+            const float w = d <= start ? 1.0f : (d >= end || end <= start) ? 0.0f : 1.0f - (d - start) / (end - start);
+            if (w > 0.0f) {
+                blend(c, w);
+            }
+        }
+    }
+
+    if (group && group->m_sxcBoxRefCount) {
+        const uint8_t* mbvd = RootChunk(obj, 0x4D425644, size);   // 'MBVD'
+        for (uint32_t i = 0; mbvd && i < group->m_sxcBoxRefCount; i++) {
+            const uint32_t k = group->m_sxcBoxRefs[i];
+            if ((k + 1) * 128 > size) {
+                continue;
+            }
+
+            // Six planes (normal, distance; inside where n . p <= d for all - checked against the casino's groups), the
+            // fade distance outside, the three colours, flags.
+            const uint8_t* e = mbvd + k * 128;
+            float planes[25];
+            uint32_t flags;
+            std::memcpy(planes, e, 100);
+            std::memcpy(&flags, e + 112, 4);
+            CImVector c;
+            if (!VolumeColor(e + 100, flags, c)) {
+                continue;
+            }
+
+            float outside = 0.0f;
+            for (int p = 0; p < 6; p++) {
+                const float* n = planes + p * 4;
+                outside = std::max(outside, n[0] * pos.x + n[1] * pos.y + n[2] * pos.z - n[3]);
+            }
+
+            const float fade = planes[24];
+            const float w = outside <= 0.0f ? 1.0f : (fade <= 0.0f || outside >= fade) ? 0.0f : 1.0f - outside / fade;
+            if (w > 0.0f) {
+                blend(c, w);
+            }
+        }
+    }
+
+    out.r = static_cast<uint8_t>(std::min(255.0f, r + 0.5f));
+    out.g = static_cast<uint8_t>(std::min(255.0f, g + 0.5f));
+    out.b = static_cast<uint8_t>(std::min(255.0f, b + 0.5f));
+    out.a = 0xFF;
+    return any;
 }
 
 // SXC: a retail interior doodad's light (see DoodadRetailLight).
 static void LightRetailDoodad(CMapDoodadDef* mapDoodadDef, const SMODoodadDef* doodadDef, uint16_t doodadRef, CMapObj* mapObj, uint32_t groupNum, bool split) {
     const CImVector& c = doodadDef->m_color;
     const CMapObjGroup* group = mapObj->GetGroup(static_cast<int32_t>(groupNum), 0);
-    const CImVector& ambient = group ? group->SxcAmbient(true) : mapObj->m_argbColor;
+    CImVector ambient = group ? group->SxcAmbient(true) : mapObj->m_argbColor;
     const CImVector& root = mapObj->m_argbColor;
+
+    if (AmbientVolumes().Get()) {
+        CImVector fromVolumes;
+        if (VolumeAmbient(mapObj, group, doodadDef->m_position, ambient, fromVolumes)) {
+            ambient = fromVolumes;
+        }
+    }
     // Split: the colour is only the directional light, the ambient the group's (added to nothing here).
     const float base = split ? 0.0f : 1.0f;
 
@@ -3506,6 +3646,7 @@ void CMapObj::CreateRefs(CMapObj* mapObj, CMapObjGroup* mapObjGroup, CMapObjDef*
         }
 
         CMapDoodadDef* mapDoodadDef = CMap::CreateDoodadDef(doodadRef, doodadDef, &mapObj->m_doodadNameList[doodadDef->m_flags & 0xFFFFFF], mapObjDef->m_hashval + 1, &mapObjDef->m_mat, static_cast<uint16_t>(overrideSet));
+        mapDoodadDef->m_sxcDoodadRef = doodadRef;   // SXC: for SxcRelightDoodads
         CMapBaseObjLink* link = CMap::AllocBaseObjLink(mapDoodadDef);
         link->m_ref = mapObjDefGroup;
 
@@ -3525,6 +3666,46 @@ void CMapObj::CreateRefs(CMapObj* mapObj, CMapObjGroup* mapObjGroup, CMapObjDef*
     }
 
     listingGroup->m_flags = static_cast<MapObjFlag>(listingGroup->m_flags | 0x8);
+}
+
+// SXC: lights every placed WMO's interior doodads again with the current settings, as CreateRefs does when they load
+// (the tools' "Relight WMO doodads": testing the doodad light without a restart). Nothing is loaded or freed.
+uint32_t CMapObj::SxcRelightDoodads() {
+    uint32_t count = 0;
+
+    for (CMapObjDef* def = CMap::mapObjDefHash.m_fulllist.Head(); def; def = CMap::mapObjDefHash.m_fulllist.Next(def)) {
+        CMapObj* owner = def->m_owner;
+        if (!owner || !owner->m_isGroupLoaded || !owner->m_doodadDefList || !owner->m_header) {
+            continue;
+        }
+
+        const uint32_t groups = def->m_defGroups.m_count == 0xFFFFFFFF ? def->m_defGroups.m_dynamic.m_count : def->m_defGroups.m_count;
+
+        for (uint32_t g = 0; g < groups; g++) {
+            CMapObjDefGroup* defGroup = def->m_defGroups[g];
+            if (!defGroup) {
+                continue;
+            }
+
+            for (CMapBaseObjLink* link = defGroup->m_doodadDefLinkList.Head(); link; link = defGroup->m_doodadDefLinkList.Next(link)) {
+                CMapDoodadDef* doodad = static_cast<CMapDoodadDef*>(link->m_owner);
+                if (!doodad || !(doodad->m_flags & 0x2) || doodad->m_sxcDoodadRef >= owner->m_header->m_nDoodadDefs) {
+                    continue;
+                }
+
+                const SMODoodadDef* doodadDef = &owner->m_doodadDefList[doodad->m_sxcDoodadRef];
+                CImVector limit;
+                *reinterpret_cast<uint32_t*>(&limit) = MIN_DOODAD_DIRCOLOR;
+                doodad->AdjustLightmap(&doodadDef->m_color, &doodad->m_m2DiffuseColor, limit, &doodad->m_m2AmbientColor, MAX_AMBIENT);
+                doodad->m_sxcOutdoor = 0;
+                doodad->m_staticFlags &= ~0x1000u;
+                LightUnlitDoodad(doodad, doodadDef, doodad->m_sxcDoodadRef, owner, def, defGroup->m_groupNum);
+                count++;
+            }
+        }
+    }
+
+    return count;
 }
 
 // VERIFY: 3943554d auto

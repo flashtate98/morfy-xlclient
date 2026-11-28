@@ -768,6 +768,10 @@ void CMapObjGroup::Create() {
         this->m_sxcShadowBatches = nullptr;
         this->m_sxcShadowBatchCount = 0;
         this->m_sxcHasAmbient = false;
+        this->m_sxcSphereRefs = nullptr;
+        this->m_sxcSphereRefCount = 0;
+        this->m_sxcBoxRefs = nullptr;
+        this->m_sxcBoxRefCount = 0;
 
         while (at + 8 <= end) {
             const uint32_t token = *reinterpret_cast<const uint32_t*>(at);
@@ -796,6 +800,12 @@ void CMapObjGroup::Create() {
             } else if (token == 0x5358414C && size >= 4) {   // 'SXAL': the group's own ambient (MDAL)
                 std::memcpy(&this->m_sxcAmbient, at + 8, 4);
                 this->m_sxcHasAmbient = true;
+            } else if (token == 0x53584152) {   // 'SXAR': the ambient spheres it lies in (MAVR)
+                this->m_sxcSphereRefs = reinterpret_cast<const uint16_t*>(at + 8);
+                this->m_sxcSphereRefCount = size / 2;
+            } else if (token == 0x53584252) {   // 'SXBR': the ambient boxes it lies in (MBVR)
+                this->m_sxcBoxRefs = reinterpret_cast<const uint16_t*>(at + 8);
+                this->m_sxcBoxRefCount = size / 2;
             }
 
             at += 8 + size;

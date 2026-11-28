@@ -3379,6 +3379,24 @@ static void LightRetailDoodad(CMapDoodadDef* mapDoodadDef, const SMODoodadDef* d
         room.a = 0xFF;
         mapDoodadDef->AdjustLightmap(&room, &unused, limit, &mapDoodadDef->m_m2AmbientColor, MAX_AMBIENT);
     }
+
+    // Daylight through openings, as stock blends a floor-lit doodad (CMapDoodadDef::QueryInteriorLighting): over a
+    // transition face (flag 0x1) the floor's vertex alpha is the outdoor share, and the doodad's light moves that far
+    // toward the day's, once, as it loads.
+    C3Segment seg;
+    seg.b = C3Vector(doodadDef->m_position.x, doodadDef->m_position.y, doodadDef->m_position.z + 1.5f);
+    seg.t = C3Vector(doodadDef->m_position.x, doodadDef->m_position.y, doodadDef->m_position.z - 1760.0f);
+    CImVector floor;
+    *reinterpret_cast<uint32_t*>(&floor) = 0;
+    uint8_t transition = 0;
+
+    if (mapObj->QueryLighting(groupNum, seg, &floor, &transition) && transition && floor.a) {
+        DayNight::DNInfo* info = DayNight::GetInfo();
+        mapDoodadDef->m_m2DiffuseColor.InterpColor(floor.a, &info->m_light1.m_diffuse);
+        mapDoodadDef->m_m2AmbientColor.InterpColor(floor.a, &info->m_light1.m_ambient);
+        mapDoodadDef->m_staticFlags |= 0x1000;
+        mapDoodadDef->m_m2DiffuseColor.a = floor.a;
+    }
 }
 
 // SXC: an interior doodad's light where its MODD colour isn't one (see DoodadLightFromFloor), or the retail rule

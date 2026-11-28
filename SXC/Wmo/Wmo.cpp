@@ -189,12 +189,12 @@ namespace SXC::Wmo {
     }
 
     int GroupAmbient() {
-        static SXC::Settings::Int s_setting("Wmo", "GroupAmbient", 1, 0, 2, "WMOs: group ambient",
+        static SXC::Settings::Int s_setting("Wmo", "GroupAmbient", 2, 0, 2, "WMOs: group ambient",
             "Where a retail WMO group's own ambient colour (MDAL) is used instead of the WMO's (MOHD). Few groups have one "
             "(caves, mines, the Kul Tiras ship, the garrison inn). 0: nowhere, the WMO's colour everywhere, as 3.3.5. "
             "1: the group's interior batches and the units and doodads in it. 2: only the units and doodads - the walls "
-            "keep the WMO's (a test: MDAL may be the doodads' ambient light; Seyri, 2026-11-29: the Kul Tiras ship's "
-            "walls fit its doodads without it).");
+            "keep the WMO's - the default (MDAL reads as the doodads' ambient light; Seyri, 2026-11-29: the Kul Tiras "
+            "ship's walls dark like retail's wallpapers, the Tiragarde cave a proper dark cave, the garrison inn fine).");
         return s_setting.Get();
     }
 

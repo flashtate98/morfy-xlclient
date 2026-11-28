@@ -256,7 +256,7 @@ class CMapObjGroup {
     // and the ambient the group lights with: its own where it has one ([Wmo] GroupAmbient), else the root's.
     bool m_sxcHasAmbient = false;
     CImVector m_sxcAmbient = {};
-    const CImVector& SxcAmbient() const;
+    const CImVector& SxcAmbient(bool inside = false) const;
 
     CMapObjGroup();
     ~CMapObjGroup();

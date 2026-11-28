@@ -31,9 +31,9 @@ namespace SXC::Wmo {
     // Whether the sun's shadow draws a retail WMO group by retail's rule ([Wmo] ShadowBatches): its shadow batches
     // (MOBS) where it has them, else its batches without the alpha-blended ones and materials with flag 0x100.
     bool ShadowBatches();
-    // Whether a retail WMO group with its own ambient colour (MDAL) lights its interior with it ([Wmo] GroupAmbient)
-    // instead of the root's.
-    bool GroupAmbient();
+    // Where a retail WMO group's own ambient colour (MDAL) replaces the root's ([Wmo] GroupAmbient): 0 nowhere, 1 its
+    // interior batches and what stands in it, 2 only what stands in it (units, doodads).
+    int GroupAmbient();
     uint32_t DrawingLayers();
 
     // The batch being drawn now, if any: its shader id, the material's blend mode, its group.

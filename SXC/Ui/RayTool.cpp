@@ -241,7 +241,8 @@ namespace {
         if (group->m_sxcHasAmbient) {
             const CImVector& own = group->m_sxcAmbient;
             Line(out, "ambient: the group's own %u,%u,%u (MDAL; the WMO's %u,%u,%u)%s", own.r, own.g, own.b, rootAmbient.r, rootAmbient.g,
-                rootAmbient.b, SXC::Wmo::GroupAmbient() ? "" : " - off, the WMO's used");
+                rootAmbient.b, SXC::Wmo::GroupAmbient() == 0 ? " - off, the WMO's used" :
+                SXC::Wmo::GroupAmbient() == 2 ? " - for doodads and units only, the walls use the WMO's" : "");
         } else {
             Line(out, "ambient: the WMO's %u,%u,%u (MOHD)", rootAmbient.r, rootAmbient.g, rootAmbient.b);
         }

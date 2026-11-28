@@ -188,12 +188,14 @@ namespace SXC::Wmo {
         return s_setting.Get() != 0;
     }
 
-    bool GroupAmbient() {
-        static SXC::Settings::Int s_setting("Wmo", "GroupAmbient", 1, 0, 1, "WMOs: group ambient",
-            "Whether a retail WMO group with its own ambient colour (MDAL) lights its interior batches, and units and "
-            "doodads standing in it, with that colour instead of the WMO's (MOHD). Few groups have one (caves, mines, the "
-            "Kul Tiras ship, the garrison inn); 0: the WMO's colour everywhere, as 3.3.5.");
-        return s_setting.Get() != 0;
+    int GroupAmbient() {
+        static SXC::Settings::Int s_setting("Wmo", "GroupAmbient", 1, 0, 2, "WMOs: group ambient",
+            "Where a retail WMO group's own ambient colour (MDAL) is used instead of the WMO's (MOHD). Few groups have one "
+            "(caves, mines, the Kul Tiras ship, the garrison inn). 0: nowhere, the WMO's colour everywhere, as 3.3.5. "
+            "1: the group's interior batches and the units and doodads in it. 2: only the units and doodads - the walls "
+            "keep the WMO's (a test: MDAL may be the doodads' ambient light; Seyri, 2026-11-29: the Kul Tiras ship's "
+            "walls fit its doodads without it).");
+        return s_setting.Get();
     }
 
     bool Drawing(uint32_t& shader, uint32_t& materialBlend, const void*& group) {

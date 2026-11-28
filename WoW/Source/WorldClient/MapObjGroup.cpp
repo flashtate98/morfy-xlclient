@@ -25,8 +25,11 @@
 #include "SXC/Wmo/Wmo.h"
 
 // SXC: the ambient the group lights with - retail's own for the group (MDAL) where it has one, else the root's (MOHD).
-const CImVector& CMapObjGroup::SxcAmbient() const {
-    return this->m_sxcHasAmbient && SXC::Wmo::GroupAmbient() ? this->m_sxcAmbient : this->m_parent->m_argbColor;
+// `inside`: for what stands in the group (units, doodads), not its own batches ([Wmo] GroupAmbient 2).
+const CImVector& CMapObjGroup::SxcAmbient(bool inside) const {
+    const int mode = SXC::Wmo::GroupAmbient();
+    const bool own = this->m_sxcHasAmbient && (mode == 1 || (mode == 2 && inside));
+    return own ? this->m_sxcAmbient : this->m_parent->m_argbColor;
 }
 
 // STATIC: 0x00AEEE58
@@ -2399,7 +2402,7 @@ bool CMapObjGroup::GetFacesForLinking(C3Segment& seg, float* t0, int32_t* face0,
 // OFFSET: 0x007C7FE0
 bool CMapObjGroup::QueryLighting(const C3Vector& point, uint16_t face, CImVector* color, uint8_t* flag) {
     if (face >= static_cast<uint32_t>(this->m_polyListSize)) {
-        *color = this->SxcAmbient();   // SXC: the group's own ambient (MDAL) where it has one; the root's in 3.3.5
+        *color = this->SxcAmbient(true);   // SXC: the group's own ambient (MDAL) where it has one; the root's in 3.3.5
         *flag = 0;
         return true;
     }
@@ -2473,7 +2476,7 @@ bool CMapObjGroup::QueryLighting(const C3Vector& point, uint16_t face, CImVector
     CMapObj* parent = this->m_parent;
 
     if (parent->m_header->m_flags & 0x2) {
-        const CImVector& ambient = this->SxcAmbient();   // SXC: the group's own (MDAL) where it has one; the root's in 3.3.5
+        const CImVector& ambient = this->SxcAmbient(true);   // SXC: the group's own (MDAL) where it has one; the root's in 3.3.5
         r += ambient.r;
         g += ambient.g;
         b += ambient.b;

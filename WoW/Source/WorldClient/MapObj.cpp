@@ -3275,13 +3275,124 @@ static SXC::Settings::Bool& DoodadLightFromFloor() {
     return s_setting;
 }
 
-// SXC: an interior doodad's light where its MODD colour isn't one (see DoodadLightFromFloor). TODO (parity): the
-// light an alpha below 255 names (MOLT; wowdev MODD: its colour by distance and intensity replaces the RGB) on top,
-// once the WMO's lights are our point lights (kb: modern-wmos); 3.3.5 ignores the alpha.
-static void LightUnlitDoodad(CMapDoodadDef* mapDoodadDef, const SMODoodadDef* doodadDef, CMapObjDef* mapObjDef, uint32_t groupNum) {
+static SXC::Settings::Int& DoodadRetailLight() {
+    static SXC::Settings::Int s_setting("Wmo", "DoodadRetailLight", 2, 0, 2, "WMOs: retail doodads' light",
+        "How retail WMOs' interior doodads are lit (kb: modern-wmos, MDDI). Files with MDDI (Battle for Azeroth's later "
+        "exports on) store only the extra local light in a doodad's colour - fires, lamps; black for none - with MDDI its "
+        "brightness (above 1 for glows): the doodad gets the group's ambient (MDAL, else the WMO's) plus colour x "
+        "max(1, MDDI). Older files store the whole light, as stock does; where that is just the WMO's ambient, the "
+        "group's own ambient (MDAL) is taken. A colour alpha below 255 names one of the WMO's lights (MOLT), added by "
+        "distance - full inside its start, none past its end, linear between [ours: retail's curve unknown]. 0: the "
+        "old way (the colour as it is; black and light-index doodads lit from the floor). 1: that light as the doodad's "
+        "ambient and its directional light, as 3.3.5 uses a doodad colour (dark ones raised to a minimum). 2: split - "
+        "the ambient is the group's (dark and moody, as retail's screenshots), the colour only the directional light "
+        "(wowdev: it overrides the sun colour), no minimum; an older file's colour equal to the WMO's ambient adds "
+        "nothing - the default (Seyri, 2026-11-29: the Kul Tiras ship's lower deck like retail's wallpapers, 1 far "
+        "too tinted). Takes effect for WMOs loaded afterwards (leave the area so they unload).");
+    return s_setting;
+}
+
+// SXC: a retail root's MDDI (one float per MODD entry; Retail::PrepareWmoRoot copies it only when it has data).
+static const float* DoodadIntensities(const CMapObj* obj, uint32_t& count) {
+    count = 0;
+    const uint8_t* at = static_cast<const uint8_t*>(obj->m_pWmoData);
+    const uint8_t* end = at ? at + obj->m_wmoFileSize : nullptr;
+
+    while (at && at + 8 <= end) {
+        uint32_t token, size;
+        std::memcpy(&token, at, 4);
+        std::memcpy(&size, at + 4, 4);
+
+        if (size > static_cast<size_t>(end - at - 8)) {
+            break;
+        }
+
+        if (token == 0x4D444449) {   // 'MDDI'
+            count = size / 4;
+            return reinterpret_cast<const float*>(at + 8);
+        }
+
+        at += 8 + size;
+    }
+
+    return nullptr;
+}
+
+// SXC: a retail interior doodad's light (see DoodadRetailLight).
+static void LightRetailDoodad(CMapDoodadDef* mapDoodadDef, const SMODoodadDef* doodadDef, uint16_t doodadRef, CMapObj* mapObj, uint32_t groupNum, bool split) {
+    const CImVector& c = doodadDef->m_color;
+    const CMapObjGroup* group = mapObj->GetGroup(static_cast<int32_t>(groupNum), 0);
+    const CImVector& ambient = group ? group->SxcAmbient(true) : mapObj->m_argbColor;
+    const CImVector& root = mapObj->m_argbColor;
+    // Split: the colour is only the directional light, the ambient the group's (added to nothing here).
+    const float base = split ? 0.0f : 1.0f;
+
+    uint32_t intensities = 0;
+    const float* mddi = DoodadIntensities(mapObj, intensities);
+    float r, g, b;
+
+    if (mddi && doodadRef < intensities) {
+        const float k = std::max(1.0f, mddi[doodadRef]);
+        r = ambient.r * base + c.r * k;
+        g = ambient.g * base + c.g * k;
+        b = ambient.b * base + c.b * k;
+    } else if (c.r == root.r && c.g == root.g && c.b == root.b) {
+        r = ambient.r * base;
+        g = ambient.g * base;
+        b = ambient.b * base;
+    } else {
+        r = c.r;
+        g = c.g;
+        b = c.b;
+    }
+
+    if (c.a != 0xFF && mapObj->m_lightList && c.a < mapObj->m_ligtsCount) {
+        const SMOLight& light = mapObj->m_lightList[c.a];
+        const C3Vector d = doodadDef->m_position - light.m_position;
+        const float dist = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        float reach = 1.0f;
+        if (dist >= light.m_attenEnd) {
+            reach = 0.0f;
+        } else if (dist > light.m_attenStart && light.m_attenEnd > light.m_attenStart) {
+            reach = 1.0f - (dist - light.m_attenStart) / (light.m_attenEnd - light.m_attenStart);
+        }
+
+        const float k = reach * light.m_intensity;
+        r += light.m_color.r * k;
+        g += light.m_color.g * k;
+        b += light.m_color.b * k;
+    }
+
+    CImVector color;
+    color.r = static_cast<uint8_t>(std::min(255.0f, r + 0.5f));
+    color.g = static_cast<uint8_t>(std::min(255.0f, g + 0.5f));
+    color.b = static_cast<uint8_t>(std::min(255.0f, b + 0.5f));
+    color.a = 0xFF;
+
+    CImVector limit;
+    *reinterpret_cast<uint32_t*>(&limit) = split ? 0 : MIN_DOODAD_DIRCOLOR;
+    mapDoodadDef->AdjustLightmap(&color, &mapDoodadDef->m_m2DiffuseColor, limit, &mapDoodadDef->m_m2AmbientColor, MAX_AMBIENT);
+
+    if (split) {
+        CImVector unused;
+        CImVector room = ambient;
+        room.a = 0xFF;
+        mapDoodadDef->AdjustLightmap(&room, &unused, limit, &mapDoodadDef->m_m2AmbientColor, MAX_AMBIENT);
+    }
+}
+
+// SXC: an interior doodad's light where its MODD colour isn't one (see DoodadLightFromFloor), or the retail rule
+// (see DoodadRetailLight); 3.3.5 ignores the alpha.
+static void LightUnlitDoodad(CMapDoodadDef* mapDoodadDef, const SMODoodadDef* doodadDef, uint16_t doodadRef, CMapObj* mapObj, CMapObjDef* mapObjDef, uint32_t groupNum) {
     const CImVector& c = doodadDef->m_color;
     const bool unlit = !c.r && !c.g && !c.b && c.a == 0xFF;
     const bool lightIndex = c.a != 0xFF;
+
+    if (mapObj->SxcRetail() && DoodadRetailLight().Get()) {
+        LightRetailDoodad(mapDoodadDef, doodadDef, doodadRef, mapObj, groupNum, DoodadRetailLight().Get() == 2);
+        return;
+    }
+
     if (!(unlit || lightIndex) || !DoodadLightFromFloor().Get()) {
         return;
     }
@@ -3394,7 +3505,7 @@ void CMapObj::CreateRefs(CMapObj* mapObj, CMapObjGroup* mapObjGroup, CMapObjDef*
             mapDoodadDef->m_flags = static_cast<MapObjFlag>((mapDoodadDef->m_flags & ~0x2) | 0x4);
         } else {
             mapDoodadDef->m_flags = static_cast<MapObjFlag>(mapDoodadDef->m_flags | 0x2);
-            LightUnlitDoodad(mapDoodadDef, doodadDef, mapObjDef, mapObjDefGroup->m_groupNum);
+            LightUnlitDoodad(mapDoodadDef, doodadDef, doodadRef, mapObj, mapObjDef, mapObjDefGroup->m_groupNum);
         }
     }
 

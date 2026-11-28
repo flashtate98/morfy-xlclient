@@ -126,7 +126,8 @@ namespace {
             "Retail's wmoLodDistScale (its Environment Detail slider): x the LOD distance."};
         SXC::Settings::Bool perGroup{"Wmo", "LodPerGroup", false, "WMOs: LOD level per group",
             "On: each group draws the lower detail for its own distance (a large WMO mixes levels). Off: one level for the "
-            "whole placed WMO, by the distance to its box (wowdev's MGI2 reads as levels the groups belong to)."};
+            "whole placed WMO, by the distance to its box. Retail's MGI2 says only how many lower details each group has, "
+            "not when to switch."};
     };
 
     LodSettings& Lod() {

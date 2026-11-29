@@ -8,9 +8,10 @@ namespace {
     SXC::ModelShader::Batch s_batch;
 
     SXC::Settings::Bool& Setting() {
-        static SXC::Settings::Bool s_setting("Model", "OurShader", false, "Our model shader (Vulkan)",
+        static SXC::Settings::Bool s_setting("Model", "OurShader", true, "Our model shader (Vulkan)",
             "Draw retail (MD21) models with our own shader instead of the translated stock and Cataclysm ones (kb: model-uber-shader): "
-            "retail's combiners, lit per pixel, the sun shadow on every batch, the edge fade from the model's EDGF. Off until it matches. "
+            "retail's combiners, lit per pixel, the sun shadow on every batch, the edge fade from the model's EDGF. On by default since "
+            "2026-11-30 (Seyri). "
             "Crossfades, guild, Illum, the depth fade and three combiners stay translated; 3.3.5 models always do.");
         return s_setting;
     }

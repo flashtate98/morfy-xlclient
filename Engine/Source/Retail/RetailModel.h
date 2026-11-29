@@ -29,12 +29,24 @@ struct AnimationLayout {
 // AFSA skeleton attachments. Legacy flat files use one span for all three.
 bool InspectAnimation(const uint8_t* bytes, size_t size, AnimationLayout& layout, std::string& error);
 
+// One emitter's EXP2 record (M2ExtendedParticle, 28 bytes): zSource (replaces the emitter's own zSource track,
+// where retail's exporter leaves 255), colorMult, alphaMult, and alphaCutoff, a fixed16 curve over the particle's
+// life (M2PartTrack: times and values, both fixed16).
+struct ParticleExtra {
+    float zSource = 0.0f;
+    float colorMult = 1.0f;
+    float alphaMult = 1.0f;
+    std::vector<int16_t> cutoffTimes;
+    std::vector<int16_t> cutoffValues;
+};
+
 struct ModelFiles {
     uint32_t version = 0;
     uint32_t skeleton = 0;
     std::vector<uint32_t> skins;
     std::vector<uint32_t> textures;
     std::vector<AnimationFile> animations;
+    std::vector<ParticleExtra> particles;   // EXP2, one per emitter; empty without the chunk
 };
 
 struct HelmetAnchor {
@@ -110,8 +122,13 @@ const RetailShader& RetailFirstTextureStandIn();
 // in order, -1 where unused. Env stages read no transform.
 struct RetailTransforms { int8_t slot[2]; int8_t stage[2]; };
 RetailTransforms RetailVertexTransforms(const char* vertexShader);
-// Non-packed retail ids (stage ops in the low byte, 0x4000 = second UV set) mean what they mean in
-// 3.3.5 and stay as they are; the stock CM2Shared::GetEffect(count, shader, coords) decodes them.
+// Whether a model shader is one of Cataclysm's files (Tools/VulkanShaders --cata; 3.3.5 lacks it). Their
+// permutations have no stock sun shadow (CM2Scene::ComputeElementShaders gives such a batch none).
+bool IsCataclysmModelShader(const char* name);
+// Non-packed retail ids (stage ops in the low byte, 0x80 / 0x8 env maps, 0x4000 = second UV set) stay as they
+// are in the file; a retail model's are decoded as retail does (CM2Shared::GetEffect), 3.3.5 models' by the
+// stock decoder. The vertex and pixel shader retail draws such a batch with.
+void RetailUnpackedShaders(uint32_t textureCount, uint16_t shader, const char** vertex, const char** pixel);
 bool PrepareSkin(std::vector<uint8_t>& bytes, const std::vector<uint8_t>& model,
     std::string& error, bool degradeShaders = false);
 // Unwrap model-only AFM2 files. Preserve split skeleton chunks for category-specific relocation.

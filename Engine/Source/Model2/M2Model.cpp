@@ -6226,15 +6226,37 @@ void CM2Model::AnimateSM() {
         return;
     }
 
-    if (this->m_attachParent || this->m_shared->m_billboardBoneCount) {
+    M2Data* data = this->m_shared->m_data;
+
+    // SXC fix: stock's fast path below wrote bone 0 only, assuming a model with no bone flagged 0x2F8
+    // (0x200 "transformed", the billboards) has every bone equal to bone 0. True for Blizzard's 3.3.5
+    // exporter, which flagged nearly every bone of a multi-bone model; false for retail exports (Legion
+    // on: unanimated bones carry 0) and retroports with zeroed flags. Their other bones then kept the
+    // matrices of the last frame the main pass animated the model, so when the shadow pass reached a
+    // model the camera didn't draw this frame (a tree just off screen), the parts skinned to those bones
+    // (the foliage) cast a shadow swinging with the camera. Every bone is now written; a bone with
+    // flags 0x7 (inherits only part of its parent) differs from bone 0, so those models animate fully.
+    bool rootOnly = true;
+
+    for (uint32_t i = 1; i < data->m_bones.m_count; i++) {
+        if (data->m_bones[i].m_flags & 0x7) {
+            rootOnly = false;
+            break;
+        }
+    }
+
+    if (this->m_attachParent || this->m_shared->m_billboardBoneCount || !rootOnly) {
         this->Animate();
         return;
     }
 
-    *this->m_boneMatrices = this->m_worldTransform * scene->m_view;
-    this->m_alpha = this->m_baseAlpha * this->m_fadeAlpha;
+    const C44Matrix root = this->m_worldTransform * scene->m_view;
 
-    M2Data* data = this->m_shared->m_data;
+    for (uint32_t i = 0; i < data->m_bones.m_count || i == 0; i++) {
+        this->m_boneMatrices[i] = root;
+    }
+
+    this->m_alpha = this->m_baseAlpha * this->m_fadeAlpha;
 
     for (uint32_t i = 0; i < data->m_colors.m_count; i++) {
         M2Color* colorData = &data->m_colors[i];
@@ -7442,6 +7464,14 @@ int32_t CM2Model::InitializeLoaded() {
 
             if (flags & 0x80000) {
                 emitter->m_flags |= 0x800000;
+            }
+
+            // Not in the original: SXC, a retail emitter's EXP2 record (CM2Shared::m_sxcParticles).
+            if (i < this->m_shared->m_sxcParticles.size()) {
+                const CM2Shared::SxcParticleExtra& extra = this->m_shared->m_sxcParticles[i];
+                emitter->m_sxcColorMult = extra.colorMult;
+                emitter->m_sxcAlphaMult = extra.alphaMult;
+                emitter->m_sxcAlphaCutoff = extra.cutoff.empty() ? nullptr : reinterpret_cast<const M2PartTrack<fixed16>*>(extra.cutoff.data());
             }
 
             emitter->SetParticleStyle(flags & 0x20000, flags & 0x40000, particleData->m_tailLength, flags & 0x400);

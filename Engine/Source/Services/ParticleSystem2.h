@@ -291,6 +291,18 @@ class CParticleEmitter2 {
     // a mask): drawn by the fixed-function stages, texture 0 times texture 1 (CM2SceneRender::DrawParticle).
     CTexture* m_texture2 = nullptr;
     void SetTexture2(CTexture* texture);
+
+    // Not in the original: SXC. A retail emitter's EXP2 record (M2ExtendedParticle), from the loader
+    // (Retail::LocalSource::ParticleExtras). colorMult scales the colour track and alphaMult the alpha, both clamped
+    // to the byte the vertex carries.
+    // TODO: retail likely applies colorMult in the pixel shader, past 1 (147 emitters in Seyri's export use 1.2,
+    // a few 2-3); the byte clamps it.
+    // TODO: m_sxcAlphaCutoff (a fixed16 curve over the particle's life, 440 emitters with one above 0: bonfires,
+    // braziers, spider eggs) is carried but not applied: it needs a per-particle clip value in the particle
+    // pixel shader, part of the particle module (kb: modern-model-shaders, Particles).
+    float m_sxcColorMult = 1.0f;
+    float m_sxcAlphaMult = 1.0f;
+    const M2PartTrack<fixed16>* m_sxcAlphaCutoff = nullptr;
 };
 
 class CPlaneParticleEmitter : public CParticleEmitter2 {

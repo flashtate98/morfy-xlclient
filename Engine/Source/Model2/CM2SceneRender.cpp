@@ -42,12 +42,13 @@ namespace {
     }
 
 #if defined(WOWDECOMP_RETAIL_MODELS)
-    // Not in the original: a retail packed batch's texture matrices and texture weights, as Cataclysm's
-    // CM2SceneRender::SetupTextureTransforms / SetupTextures set them for the vertex shader it draws with.
+    // Not in the original: a retail model batch's texture matrices and texture weights, as Cataclysm's
+    // CM2SceneRender::SetupTextureTransforms / SetupTextures set them for the vertex shader it draws with
+    // (packed, or a non-packed one decoded as retail does).
     void SetupRetailTextures(const M2Data* data, CM2Model* model, const M2Batch* batch) {
         const char* vertex;
         const char* pixel;
-        M2RetailBatchShaders(batch, &vertex, &pixel, nullptr, 0);
+        M2RetailShaders(batch, &vertex, &pixel);
         const Retail::RetailTransforms transforms = Retail::RetailVertexTransforms(vertex);
 
         for (uint32_t k = 0; k < 2; k++) {
@@ -156,10 +157,11 @@ void CM2SceneRender::SetupTextures() {
     uint32_t i = 0;
     CTexture* glowStages[2] = { nullptr, nullptr };  // SXC: the stages' textures, for the model's glows
 #if defined(WOWDECOMP_RETAIL_MODELS)
-    // Not in the original: a retail packed batch takes its texture matrices as Cataclysm sets them, by the
-    // vertex shader its effect draws with (the loop below would give stage 2 the sun's rows c10/c11), and
-    // the texture weights of the _Wgt and crossfade pixel shaders in pixel c4 (Cata's SetupTextures).
-    const bool retail = CShaderEffect::s_enableShaders && Retail::IsRetailPacked(batch->m_shader);
+    // Not in the original: a retail model's batch takes its texture matrices as Cataclysm sets them, by the
+    // vertex shader its effect draws with (the loop below would give stage 2 the sun's rows c10/c11, and a
+    // non-packed batch matrices for the stock decoder's UV sets), and the texture weights of the _Wgt and
+    // crossfade pixel shaders in pixel c4 (Cata's SetupTextures).
+    const bool retail = CShaderEffect::s_enableShaders && (Retail::IsRetailPacked(batch->m_shader) || this->m_curModel->m_shared->m_sxcRetail);
 #else
     const bool retail = false;
 #endif

@@ -793,6 +793,16 @@ void LocalSource::ReleaseModel(const char* name) {
     m_impl->models.erase(model);
 }
 
+bool LocalSource::ParticleExtras(const char* name, std::vector<ParticleExtra>& extras) {
+    extras.clear();
+    const auto key = Normalize(name);
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    const auto model = m_impl->models.find(key);
+    if (model == m_impl->models.end() || !model->second.first) return false;
+    extras = model->second.first->files.particles;
+    return !extras.empty();
+}
+
 LocalSource& Source() {
     static LocalSource source;
     return source;

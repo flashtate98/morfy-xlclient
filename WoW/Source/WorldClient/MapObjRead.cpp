@@ -267,7 +267,10 @@ void CMapObj::CreateMaterial(uint16_t texture) {
         const uint32_t ours = retail < sizeof kRetail ? kRetail[retail] : 0;
         char key[300];
         SStrPrintf(key, sizeof key, "wmo-shader %s %u", this->m_wmoName, material.m_shader);
-        fallback = material.m_shader == 10 || material.m_shader >= 14 ? "we don't have it yet"
+        // Our WMO shader draws most of these from the file's id (MapObjCata's note); the stock records' stand-in is only
+        // for Wmo/OurShader off (the log said "we don't have it yet" for those too, 2026-11-30).
+        fallback = SXC::Wmo::Covers(material.m_shader) && (this->m_header->m_flags & 0x2) ?"our WMO shader draws it; this stand-in only with Wmo/OurShader off"
+            : material.m_shader == 10 || material.m_shader >= 14 ? "we don't have it yet"
             : !(this->m_header->m_flags & 0x2) ? "Cataclysm's shaders draw in unified WMOs only"
             : "Cataclysm's WMO effects aren't deployed (Tools/VulkanShaders --cata)";
         SXC::LogOnce(key, "WMO %s: material shader %u (retail) drawn as %u: %s", this->m_wmoName, material.m_shader, ours, fallback);
@@ -567,9 +570,12 @@ void CMapObjGroup::CreateDataPointers(SIffChunk* dataChunk) {
 
     // SXC: batches copied into SMOBatch (a 16-bit material). A batch with flag 0x2 has its material at bytes 10-11,
     // where 3.3.5 keeps the box's top z: its box comes from its vertices, as Retail::PrepareWmoGroup computes the others.
+    // Only for a material past 255 in the root's list (SMOBatchFile::LargeMaterial): a 3.3.5 file's stray flag keeps
+    // its box and its own material byte.
     {
         const SMOBatchFile* file = reinterpret_cast<const SMOBatchFile*>(&chunk->m_data);
         const uint32_t count = chunk->m_size / sizeof(SMOBatchFile);
+        const uint32_t materials = static_cast<uint32_t>(this->m_parent->m_materialsCount);
         delete[] this->m_sxcBatches;
         this->m_sxcBatches = new SMOBatch[count ? count : 1];
 
@@ -578,7 +584,15 @@ void CMapObjGroup::CreateDataPointers(SIffChunk* dataChunk) {
             SMOBatch& out = this->m_sxcBatches[i];
             int16_t box[6] = { in.m_box[0], in.m_box[1], in.m_box[2], in.m_box[3], in.m_box[4], in.m_box[5] };
 
-            if (in.LargeMaterial()) {
+            if (in.StrayLargeFlag(materials)) {
+                char key[300];
+                SStrPrintf(key, sizeof key, "wmo-stray-large %s", this->m_parent->m_wmoName);
+                SXC::LogOnce(key, "WMO %s: a batch has flag 0x2 (retail's large material) without a material past 255 (bytes 10-11: %u, "
+                             "%u materials); a 3.3.5 file: its own material %u is used", this->m_parent->m_wmoName,
+                             static_cast<uint16_t>(in.m_box[5]), materials, in.m_material);
+            }
+
+            if (in.LargeMaterial(materials)) {
                 float lo[3] = { INFINITY, INFINITY, INFINITY };
                 float hi[3] = { -INFINITY, -INFINITY, -INFINITY };
 
@@ -602,7 +616,7 @@ void CMapObjGroup::CreateDataPointers(SIffChunk* dataChunk) {
             out.m_vertexStart = in.m_vertexStart;
             out.m_vertexEnd = in.m_vertexEnd;
             out.m_flags = in.m_flags & ~SMOBatchFile::kLargeMaterial;
-            out.m_material = in.Material();
+            out.m_material = in.Material(materials);
         }
 
         this->m_batchList = this->m_sxcBatches;
@@ -817,7 +831,18 @@ void CMapObjGroup::Create() {
     CMapObj* mapObj = this->m_parent;
 
     for (uint32_t i = 0; i < static_cast<uint32_t>(this->m_batchListCount); i++) {
-        mapObj->CreateMaterial(this->m_batchList[i].m_material);
+        // SXC: a batch's material past the root's list (a broken file) drawn with the first, named once, not read past it.
+        uint16_t& material = this->m_batchList[i].m_material;
+
+        if (material >= static_cast<uint32_t>(mapObj->m_materialsCount)) {
+            char key[300];
+            SStrPrintf(key, sizeof key, "wmo-bad-material %s", mapObj->m_wmoName);
+            SXC::LogOnce(key, "WMO %s: a batch's material %u is past the root's %d; drawn with material 0", mapObj->m_wmoName, material,
+                         mapObj->m_materialsCount);
+            material = 0;
+        }
+
+        mapObj->CreateMaterial(material);
     }
 
     this->m_unkLoadedFlag = (this->m_unkLoadedFlag & ~0x2) | 0x1;

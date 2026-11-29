@@ -1567,12 +1567,14 @@ void __stdcall CM2Scene::ComputeElementShaders(M2Element* element) {
 #if defined(WOWDECOMP_RETAIL_MODELS)
     // Not in the original: Cataclysm's shaders (repacked, Tools/VulkanShaders bls/cata.py) have no
     // permutation for 3.3.5's shadow constants, so their vertex permutations write no shadow coordinates;
-    // a shadowed pixel permutation would read them, and the draw is refused. Such a batch gets no shadow.
-    if (shadow && Retail::IsRetailPacked(element->m_batch->m_shader)) {
+    // a shadowed pixel permutation would read them, and the draw is refused. Such a batch gets no shadow
+    // (packed or not: a retail model's non-packed batches decode to Cata's Diffuse_T1_T1 and Diffuse_Env_T1 too).
+    // TODO: retail shadows every model batch (but material flag 0x100); our own model shader (kb: our-shaders).
+    if (shadow && (Retail::IsRetailPacked(element->m_batch->m_shader) || element->m_model->m_shared->m_sxcRetail)) {
         const char* vertex;
         const char* pixel;
         bool cataFiles = false;
-        M2RetailBatchShaders(element->m_batch, &vertex, &pixel, nullptr, 0, &cataFiles);
+        M2RetailShaders(element->m_batch, &vertex, &pixel, &cataFiles);
 
         if (cataFiles) {
             shadow = 0;

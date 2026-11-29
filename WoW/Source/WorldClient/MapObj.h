@@ -268,8 +268,15 @@ struct SMOBatchFile {
 
     static constexpr uint8_t kLargeMaterial = 0x2;
 
-    bool LargeMaterial() const { return (this->m_flags & kLargeMaterial) != 0; }
-    uint16_t Material() const { return this->LargeMaterial() ? static_cast<uint16_t>(static_cast<uint16_t>(this->m_box[5])) : this->m_material; }
+    // Retail's large material: the flag and a material past 255 in the root's list (Retail::PrepareWmoGroup keeps the
+    // flag only then). A 3.3.5 file (a retroport) may carry flag 0x2 with its box's top z there: its own byte holds
+    // (the box's -19 read as material 65517 crashed CMapObj::CreateMaterial, 2026-11-30).
+    bool LargeMaterial(uint32_t materials) const {
+        const uint16_t large = static_cast<uint16_t>(this->m_box[5]);
+        return (this->m_flags & kLargeMaterial) != 0 && large > 0xFF && large < materials;
+    }
+    bool StrayLargeFlag(uint32_t materials) const { return (this->m_flags & kLargeMaterial) != 0 && !this->LargeMaterial(materials); }
+    uint16_t Material(uint32_t materials) const { return this->LargeMaterial(materials) ? static_cast<uint16_t>(this->m_box[5]) : this->m_material; }
 };
 static_assert(sizeof(SMOBatchFile) == 24, "MOBA entries are 24 bytes");
 

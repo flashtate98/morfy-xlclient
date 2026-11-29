@@ -106,10 +106,12 @@ void M2RetailBatchShaders(const M2Batch* batch, const char** vertex, const char*
     *pixel = real.pixel;
     int length = 0;
 
-    if (cataFiles) {
-        // Retail's shaders past 0x8002 include at least one of Cataclysm's files (0x8000..0x8002 are 3.3.5's own).
-        *cataFiles = present && !real.unavailable && batch->m_textureCount >= real.textures && index > 2;
-    }
+    // Whether what's drawn includes one of Cataclysm's files: retail's shaders or a stand-in (the depth-fade rows'
+    // stand-ins keep Cata's edge-fade vertex shaders).
+    struct CataFiles {
+        bool* out; const char** vertex; const char** pixel;
+        ~CataFiles() { if (out) *out = Retail::IsCataclysmModelShader(*vertex) || Retail::IsCataclysmModelShader(*pixel); }
+    } setCataFiles{cataFiles, vertex, pixel};
 
     if (name) {
         length = !real.vertex
@@ -592,6 +594,38 @@ int32_t CM2Shared::SetVertices(uint32_t texCoordIndex) {
     return 1;
 }
 
+#if defined(WOWDECOMP_RETAIL_MODELS)
+// Not in the original: retail's decode of a non-packed id (Retail::RetailUnpackedShaders), with 3.3.5's
+// Diffuse_Env_T2 standing in for Cataclysm's Diffuse_Env_T1 where that isn't deployed (Tools/VulkanShaders --cata).
+static void RetailUnpacked(uint32_t textureCount, uint16_t shader, const char** vertex, const char** pixel) {
+    Retail::RetailUnpackedShaders(textureCount, shader, vertex, pixel);
+
+    if (std::strcmp(*vertex, "Diffuse_Env_T1") == 0 && !HaveShader("Vertex", *vertex)) {
+        static bool s_logged = false;
+
+        if (!s_logged) {
+            s_logged = true;
+            M2Log("Retail models: Diffuse_Env_T1 isn't deployed (Tools/VulkanShaders --cata); env-first batches read their second texture from UV set 2 (Diffuse_Env_T2)\n");
+        }
+
+        *vertex = "Diffuse_Env_T2";
+    }
+}
+
+void M2RetailShaders(const M2Batch* batch, const char** vertex, const char** pixel, bool* cataFiles) {
+    if (Retail::IsRetailPacked(batch->m_shader)) {
+        M2RetailBatchShaders(batch, vertex, pixel, nullptr, 0, cataFiles);
+        return;
+    }
+
+    RetailUnpacked(batch->m_textureCount, batch->m_shader, vertex, pixel);
+
+    if (cataFiles) {
+        *cataFiles = Retail::IsCataclysmModelShader(*vertex) || Retail::IsCataclysmModelShader(*pixel);
+    }
+}
+#endif
+
 // VERIFY: 76031c3f manual
 // OFFSET: 0x00836600
 CShaderEffect* CM2Shared::GetEffect(uint32_t textureCount, uint16_t shader, uint16_t textureCoordComboIndex) {
@@ -602,20 +636,21 @@ CShaderEffect* CM2Shared::GetEffect(uint32_t textureCount, uint16_t shader, uint
     const char* vertexShader;
     const char* pixelShader;
 
+#if defined(WOWDECOMP_RETAIL_MODELS)
+    // Not in the original: a retail model's non-packed ids decode as retail decodes them (they disagree with 3.3.5's
+    // decoder on UV sets and some combiners); 3.3.5 models keep the stock decoder below.
+    if (IsRetailModel(this->m_fileName)) {
+        RetailUnpacked(textureCount, shader, &vertexShader, &pixelShader);
+        goto build;
+    }
+#endif
+
     if (textureCount == 1) {
         if (shader & (M2COMBINER_ENVMAP << 4)) {
             vertexShader = "Diffuse_Env";
         } else {
             vertexShader = "Diffuse_T2";
 
-#if defined(WOWDECOMP_RETAIL_MODELS)
-            // Retail batches carry no coordinate combo (0xFFFF); their 0x4000 bit selects the second UV set.
-            if (IsRetailModel(this->m_fileName)) {
-                if (!(shader & 0x4000)) {
-                    vertexShader = "Diffuse_T1";
-                }
-            } else
-#endif
             if (!this->m_data->m_textureCoordCombos[textureCoordComboIndex]) {
                 vertexShader = "Diffuse_T1";
             }
@@ -714,6 +749,9 @@ CShaderEffect* CM2Shared::GetEffect(uint32_t textureCount, uint16_t shader, uint
         }
     }
 
+#if defined(WOWDECOMP_RETAIL_MODELS)
+build:
+#endif
     char effectName[256];
     strcpy(effectName, vertexShader);
     strcat(effectName, pixelShader);
@@ -1997,6 +2035,42 @@ int32_t CM2Shared::Initialize() {
             this->m_billboardBoneCount++;
         }
     }
+
+#if defined(WOWDECOMP_RETAIL_MODELS)
+    // Not in the original: SXC, a retail model's EXP2 records (see m_sxcParticles).
+    this->m_sxcRetail = IsRetailModel(this->m_fileName);
+    this->m_sxcParticles.clear();
+    std::vector<Retail::ParticleExtra> extras;
+
+    if (this->m_sxcRetail && Retail::Source().ParticleExtras(this->m_fileName, extras)) {
+        this->m_sxcParticles.resize(extras.size());
+
+        for (size_t i = 0; i < extras.size(); i++) {
+            const Retail::ParticleExtra& extra = extras[i];
+            SxcParticleExtra& out = this->m_sxcParticles[i];
+            out.colorMult = extra.colorMult;
+            out.alphaMult = extra.alphaMult;
+            const size_t keys = extra.cutoffTimes.size();
+
+            if (keys && keys == extra.cutoffValues.size()) {
+                out.cutoff.assign(sizeof(M2PartTrack<fixed16>) + keys * 4, 0);
+                auto* track = reinterpret_cast<M2PartTrack<fixed16>*>(out.cutoff.data());
+                auto* times = reinterpret_cast<fixed16*>(out.cutoff.data() + sizeof(M2PartTrack<fixed16>));
+                auto* values = times + keys;
+
+                for (size_t k = 0; k < keys; k++) {
+                    times[k].m_value = extra.cutoffTimes[k];
+                    values[k].m_value = extra.cutoffValues[k];
+                }
+
+                track->m_times.m_count = static_cast<uint32_t>(keys);
+                track->m_times.Set(times);
+                track->m_values.m_count = static_cast<uint32_t>(keys);
+                track->m_values.Set(values);
+            }
+        }
+    }
+#endif
 
     return 1;
 }

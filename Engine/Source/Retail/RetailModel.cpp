@@ -81,6 +81,28 @@ bool Parse(const std::vector<uint8_t>& b, Chunks& out, std::string& error) {
                     for (size_t i = 0; i < size; i += 8)
                         out.files.animations.push_back({U16(b, p + i), U16(b, p + i + 2), U32(b, p + i + 4)});
                     break;
+                case 0x32505845: { // EXP2: M2ExtendedParticle per emitter, offsets relative to the chunk
+                    if (size < 8) break;
+                    const uint32_t count = U32(b, p), at = U32(b, p + 4);
+                    if (count > 4096 || size_t(at) + size_t(count) * 28 > size) break;
+                    auto readShorts = [&](size_t array, std::vector<int16_t>& into) {
+                        const uint32_t n = U32(b, array), o = U32(b, array + 4);
+                        if (!n || n > 1024 || size_t(o) + size_t(n) * 2 > size) return;
+                        for (uint32_t k = 0; k < n; ++k) into.push_back(int16_t(U16(b, p + o + size_t(k) * 2)));
+                    };
+                    for (uint32_t i = 0; i < count; ++i) {
+                        const size_t r = p + at + size_t(i) * 28;
+                        ParticleExtra extra;
+                        std::memcpy(&extra.zSource, b.data() + r, 4);
+                        std::memcpy(&extra.colorMult, b.data() + r + 4, 4);
+                        std::memcpy(&extra.alphaMult, b.data() + r + 8, 4);
+                        readShorts(r + 12, extra.cutoffTimes);
+                        readShorts(r + 20, extra.cutoffValues);
+                        if (extra.cutoffTimes.size() != extra.cutoffValues.size()) extra.cutoffTimes.clear(), extra.cutoffValues.clear();
+                        out.files.particles.push_back(std::move(extra));
+                    }
+                    break;
+                }
                 default:
                     break; // Unknown optional chunks are retained in the original CDN cache.
             }
@@ -404,9 +426,17 @@ size_t AppendAligned(std::vector<uint8_t>& out, const std::vector<uint8_t>& byte
 //   - flag 0x00800000: gravity keys are compressed vectors (x, y as int8 / 128, z as int16 * 0.04238648);
 //     each becomes the float the legacy emitter reads (positive pulls down): minus the vector's vertical part;
 //   - blend modes past blend add (7) draw additive; emitter types past spline become a sphere.
-// Left out for now: the third texture, the layers' scrolling, sideways gravity, and the EXP2
-// chunk (alpha cutoff, color and alpha multipliers). False when the array does not fit the file.
-bool LegacyParticles(std::vector<uint8_t>& b) {
+//   - SXC: zSource comes from EXP2 where the model has one. Retail's exporter writes 255 into the emitter's own
+//     zSource track as a placeholder (all 2,470 such emitters in Seyri's export carry flag 0x800000 and an EXP2
+//     entry, 2,465 of them with zSource 0 there). Read from the track, 255 puts the source point 255 units above
+//     the emitter, so particles flew almost straight down: the retroporters' "255 -> 0" was EXP2's value by hand.
+//     The track's keys get EXP2's value (keys in an .anim file aren't in this buffer; models with a .skel lose
+//     their particles anyway, see PrepareModel).
+//   - The rest of EXP2 (colorMult, alphaMult, alphaCutoff) reaches the emitter through ModelFiles::particles
+//     (LocalSource::ParticleExtras, CM2Model::InitializeLoaded).
+// Left out for now (TODO): the third texture, the layers' scrolling, sideways gravity. False when the array does
+// not fit the file.
+bool LegacyParticles(std::vector<uint8_t>& b, const std::vector<ParticleExtra>& extras) {
     const uint32_t count = U32(b, 0x128), first = U32(b, 0x12c);
     if (!count) return true;
     if (count > 4096 || !Range(b, first, size_t(count) * 492)) return false;
@@ -449,6 +479,22 @@ bool LegacyParticles(std::vector<uint8_t>& b) {
                         std::memcpy(&bits, &gravity, 4);
                         Put(b, at, bits);
                     }
+                }
+            }
+        }
+
+        if (i < extras.size()) {
+            const size_t track = p + 0xf0;                    // zSource: interpolation, global sequence, times, keys
+            const bool global = U16(b, track + 2) != 0xffff;
+            const uint32_t lists = U32(b, track + 12), listAt = U32(b, track + 16);
+            uint32_t bits;
+            std::memcpy(&bits, &extras[i].zSource, 4);
+            if (Range(b, listAt, size_t(lists) * 8)) {
+                for (uint32_t s = 0; s < lists; ++s) {
+                    if (!global && (s >= sequences || !(U32(b, sequenceAt + size_t(s) * 64 + 12) & 0x20))) continue;
+                    const uint32_t keys = U32(b, listAt + size_t(s) * 8), keyAt = U32(b, listAt + size_t(s) * 8 + 4);
+                    if (!Range(b, keyAt, size_t(keys) * 4)) continue;
+                    for (uint32_t k = 0; k < keys; ++k) Put(b, keyAt + size_t(k) * 4, bits);
                 }
             }
         }
@@ -919,7 +965,7 @@ bool PrepareModel(const std::vector<uint8_t>& bytes, std::vector<uint8_t>& prepa
     // FlashWOW: Retail particle emitters were all left out. A model without a .skel (spell effects, doodads,
     // totems) now has them rewritten into the legacy layout (LegacyParticles); a model with one (characters)
     // still loses them until they have been looked at on their own.
-    if (files.skeleton || !LegacyParticles(b)) Put(b, 0x128, 0);
+    if (files.skeleton || !LegacyParticles(b, chunks.files.particles)) Put(b, 0x128, 0);
     if (!Cameras(b, error)) return false;
     if ((U32(b, 0x10) & 8) && !Array(b, 0x130, 2)) return Fail(error, "Invalid texture combiner array");
     // Retail added blend modes 7-14 beyond the legacy 7-entry table. Map each onto the closest legacy mode
@@ -1258,12 +1304,19 @@ std::string HexWord(uint16_t v) {
 }
 
 namespace {
-// Retail's packed shader table by index, as far as Cataclysm's 4.3.4 client knows it (M2Shader.cpp's
-// s_shaderEffects; kb: cata-decomp-reference-2026-11-16): retail's shaders, the stages they sample, and
-// the stand-in for when they can't be used. Later indices come from wowdev's .skin page (8.0.1
-// M2ShaderTable) when we meet them.
+// Retail's packed shader table by index (kb: modern-model-shaders, the audit of 2026-11-29): retail's shaders,
+// the stages they sample, and the stand-in for when they can't be used. Sources: indices 0-28 Cataclysm's
+// 4.3.4 client (M2Shader.cpp's s_shaderEffects; kb: cata-decomp-reference-2026-11-16), first-party; the current
+// table, 36 entries, from WebWowViewerCpp's M2ShaderTable (third party; wowdev's 8.0.1 table agrees on 33),
+// which changed four of Cataclysm's rows: 0x8012's and 0x8016's vertex shaders (kept as Cata's below: Cata's
+// crossfade pixel shaders read the coordinate sets Cata's vertex shaders write) and 0x8013's and 0x8019's pixel
+// shader (Combiners_Mod_Depth, a depth fade). WoW Forever's files have combiners_mod_depth and
+// combiners_mod_mod_depth.
 constexpr const char* kFirstTexture = "every layer past the first texture";
 constexpr const char* kGuildColours = "the guild colours (pixel c0, c1, c3), which 3.3.5 doesn't have";
+// TODO: the depth fade (soft against the scene), in our own model shader (kb: our-shaders).
+constexpr const char* kDepthFade = "the depth fade (retail's _Depth combiners, not in Cataclysm's or 3.3.5's files)";
+constexpr const char* kNotInFiles = "retail's own program (not in Cataclysm's or 3.3.5's files)";
 constexpr RetailShader kRetailShaders[] = {
     /* 0x8000 */ {"Diffuse_T1_Env", "Combiners_Opaque_Mod2xNA_Alpha", 2, "Diffuse_T1_Env", "Combiners_Opaque_Mod2xNA_Alpha", nullptr, 2},
     /* 0x8001 */ {"Diffuse_T1_Env", "Combiners_Opaque_AddAlpha", 2, "Diffuse_T1_Env", "Combiners_Opaque_AddAlpha", nullptr, 2},
@@ -1284,21 +1337,26 @@ constexpr RetailShader kRetailShaders[] = {
     /* 0x8010 */ {"Diffuse_T1_Env", "Combiners_Opaque_Mod_Add_Wgt", 2, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1},
     /* 0x8011 */ {"Diffuse_T1_Env_T1", "Combiners_Opaque_Mod2xNA_Alpha_UnshAlpha", 3, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1},
     /* 0x8012 */ {"Diffuse_T1_T1_T1", "Combiners_Mod_Dual_Crossfade", 3, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1},
-    /* 0x8013 */ {"Diffuse_EdgeFade_T1", "Combiners_Mod", 1, "Diffuse_T1", "Combiners_Mod", "the edge fade", 1},
+    /* 0x8013 */ {"Diffuse_EdgeFade_T1", "Combiners_Mod_Depth", 1, "Diffuse_EdgeFade_T1", "Combiners_Mod", "the depth fade", 1, kDepthFade},
     /* 0x8014 */ {"Diffuse_T1_Env_T2", "Combiners_Opaque_Mod2xNA_Alpha_Alpha", 3, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1},
     /* 0x8015 */ {"Diffuse_EdgeFade_T1_T2", "Combiners_Mod_Mod", 2, "Diffuse_T1_T2", "Combiners_Mod_Mod", "the edge fade", 2},
     /* 0x8016 */ {"Diffuse_T1_T1_T1_T2", "Combiners_Mod_Masked_Dual_Crossfade", 4, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1},
     /* 0x8017 */ {"Diffuse_T1_T1", "Combiners_Opaque_Alpha", 2, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1},
     /* 0x8018 */ {"Diffuse_T1_Env_T2", "Combiners_Opaque_Mod2xNA_Alpha_UnshAlpha", 3, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1},
-    /* 0x8019 */ {"Diffuse_EdgeFade_Env", "Combiners_Mod", 1, "Diffuse_T1", "Combiners_Mod", "the environment map and the edge fade", 1},
+    /* 0x8019 */ {"Diffuse_EdgeFade_Env", "Combiners_Mod_Depth", 1, "Diffuse_EdgeFade_Env", "Combiners_Mod", "the depth fade", 1, kDepthFade},
     /* 0x801A */ {"Diffuse_T1_T2_T1", "Guild", 3, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1, kGuildColours},
     /* 0x801B */ {"Diffuse_T1_T2", "Guild_NoBorder", 2, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1, kGuildColours},
     /* 0x801C */ {"Diffuse_T1_T2_T1", "Guild_Opaque", 3, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1, kGuildColours},
+    // Past Cataclysm's table (WebWowViewerCpp's M2ShaderTable).
+    /* 0x801D */ {"Diffuse_T1_T1", "Illum", 2, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1, kNotInFiles},
+    /* 0x801E */ {"Diffuse_T1_T2_T3", "Combiners_Mod_Mod_Mod_Const", 3, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1, kNotInFiles},
+    /* 0x801F */ {"Color_T1_T2_T3", "Combiners_Mod_Mod_Mod_Const", 3, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1, kNotInFiles},
+    /* 0x8020 */ {"Diffuse_T1", "Combiners_Opaque", 1, "Diffuse_T1", "Combiners_Opaque", nullptr, 1},
+    // Until 2026-11-29 drawn with Combiners_Mod_Mod, flashtate98's loader's guess before the table was known.
+    /* 0x8021 */ {"Diffuse_EdgeFade_T1_T2", "Combiners_Mod_Mod2x", 2, "Diffuse_T1_T2", "Combiners_Mod_Mod2x", "the edge fade", 2},
+    /* 0x8022 */ {"Diffuse_EdgeFade_T1", "Combiners_Mod", 1, "Diffuse_T1", "Combiners_Mod", "the edge fade", 1},
+    /* 0x8023 */ {"Diffuse_EdgeFade_T1_T2", "Combiners_Mod_Mod_Depth", 2, "Diffuse_EdgeFade_T1_T2", "Combiners_Mod_Mod", "the depth fade", 2, kDepthFade},
 };
-// Past Cataclysm's table: known by what it does, not yet by name.
-// Index 33, a two-texture edge-fade combiner (the Haranir fire totem's flame: a fire gradient times a
-// scrolling flame mask), drawn with Cataclysm's edge-fade vertex shader and Combiners_Mod_Mod.
-constexpr RetailShader kRetailEdgeFade33 = {"Diffuse_EdgeFade_T1_T2", "Combiners_Mod_Mod", 2, "Diffuse_T1_T2", "Combiners_Mod_Mod", "the edge fade", 2, nullptr, true};
 constexpr RetailShader kRetailUnknown = {nullptr, nullptr, 0, "Diffuse_T1", "Combiners_Mod", kFirstTexture, 1};
 }
 
@@ -1322,8 +1380,48 @@ RetailTransforms RetailVertexTransforms(const char* vertexShader) {
 
 const RetailShader& RetailPackedShader(uint16_t index) {
     if (index < sizeof(kRetailShaders) / sizeof(kRetailShaders[0])) return kRetailShaders[index];
-    if (index == 33) return kRetailEdgeFade33;
     return kRetailUnknown;
+}
+
+bool IsCataclysmModelShader(const char* name) {
+    // What Tools/VulkanShaders bls/cata.py takes from Cataclysm for models (MODEL_VERTEX / MODEL_PIXEL) and
+    // 3.3.5 lacks; keep the two lists in step.
+    static const char* const names[] = {
+        "Diffuse_T1_Env_T1", "Diffuse_T1_T1", "Diffuse_T1_T1_T1", "Diffuse_EdgeFade_T1", "Diffuse_T1_Env_T2",
+        "Diffuse_EdgeFade_T1_T2", "Diffuse_T1_T1_T1_T2", "Diffuse_EdgeFade_Env", "Diffuse_T1_T2_T1", "Diffuse_Env_T1",
+        "Combiners_Opaque_Mod2xNA_Alpha_Add", "Combiners_Mod_AddAlpha", "Combiners_Mod_AddAlpha_Alpha",
+        "Combiners_Opaque_Alpha_Alpha", "Combiners_Opaque_Mod2xNA_Alpha_3s", "Combiners_Opaque_AddAlpha_Wgt",
+        "Combiners_Mod_Add_Alpha", "Combiners_Opaque_ModNA_Alpha", "Combiners_Mod_AddAlpha_Wgt",
+        "Combiners_Opaque_Mod_Add_Wgt", "Combiners_Opaque_Mod2xNA_Alpha_UnshAlpha", "Combiners_Mod_Dual_Crossfade",
+        "Combiners_Opaque_Mod2xNA_Alpha_Alpha", "Combiners_Mod_Masked_Dual_Crossfade", "Combiners_Opaque_Alpha",
+        "Guild", "Guild_NoBorder", "Guild_Opaque",
+    };
+    if (!name) return false;
+    for (const char* n : names) {
+        if (std::strcmp(n, name) == 0) return true;
+    }
+    return false;
+}
+
+void RetailUnpackedShaders(uint32_t textureCount, uint16_t shader, const char** vertex, const char** pixel) {
+    // Retail's M2GetVertexShaderID / M2GetPixelShaderID for an id without 0x8000 (WebWowViewerCpp's
+    // getVertexShaderId / getPixelShaderId, read 2026-11-29; wowdev's .skin pseudo-code agrees). Unlike 3.3.5:
+    // two textures read both from UV set 1 unless 0x4000 asks for set 2; an env map first takes UV set 1 for the
+    // second; one texture is Opaque or Mod only; the first stage is Opaque or Mod only; Opaque then Add or AddNA
+    // is Opaque_AddAlpha (the second texture weighted by its alpha).
+    if (textureCount <= 1) {
+        *vertex = (shader & 0x80) ? "Diffuse_Env" : (shader & 0x4000) ? "Diffuse_T2" : "Diffuse_T1";
+        *pixel = (shader & 0x70) ? "Combiners_Mod" : "Combiners_Opaque";
+        return;
+    }
+    if (!(shader & 0x80)) *vertex = (shader & 0x8) ? "Diffuse_T1_Env" : (shader & 0x4000) ? "Diffuse_T1_T2" : "Diffuse_T1_T1";
+    else *vertex = (shader & 0x8) ? "Diffuse_Env_Env" : "Diffuse_Env_T1";
+    static const char* const mod[8] = {"Combiners_Mod_Opaque", "Combiners_Mod_Mod", "Combiners_Mod_Mod", "Combiners_Mod_Add",
+        "Combiners_Mod_Mod2x", "Combiners_Mod_Mod", "Combiners_Mod_Mod2xNA", "Combiners_Mod_AddNA"};
+    static const char* const opaque[8] = {"Combiners_Opaque_Opaque", "Combiners_Opaque_Mod", "Combiners_Opaque_Mod",
+        "Combiners_Opaque_AddAlpha", "Combiners_Opaque_Mod2x", "Combiners_Opaque_Mod", "Combiners_Opaque_Mod2xNA",
+        "Combiners_Opaque_AddAlpha"};
+    *pixel = (shader & 0x70) ? mod[shader & 7] : opaque[shader & 7];
 }
 
 bool IsKnownRetailPacked(uint16_t index) {
@@ -1356,8 +1454,8 @@ bool PrepareSkin(std::vector<uint8_t>& b, const std::vector<uint8_t>& m, std::st
     if (!Array(b, 36, 24)) return Fail(error, "Invalid SKIN batches");
     // Retail's packed shader ids keep their index, tagged (RetailModel.h, kRetailPackedTag); the batch's
     // texture count stays the file's. CM2Shared::GetEffect draws each by RetailPackedShader: retail's
-    // shaders where the client has them, otherwise a named stand-in. Non-packed ids mean what they mean
-    // in 3.3.5.
+    // shaders where the client has them, otherwise a named stand-in. Non-packed ids stay as they are;
+    // CM2Shared::GetEffect decodes a retail model's as retail does (RetailUnpackedShaders).
     for (uint32_t i = 0; i < U32(b, 36); ++i) {
         size_t p = U32(b, 40) + size_t(i) * 24 + 2;
         uint16_t shader = U16(b, p);

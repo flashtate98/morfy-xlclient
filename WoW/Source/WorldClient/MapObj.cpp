@@ -1532,7 +1532,7 @@ namespace {
 
             if (tag == kOrder[5]) {
                 for (uint32_t b = 0; b + sizeof(SMOBatchFile) <= chunk; b += sizeof(SMOBatchFile)) {
-                    if (reinterpret_cast<const SMOBatchFile*>(at + 8 + b)->Material() >= materials) {
+                    if (reinterpret_cast<const SMOBatchFile*>(at + 8 + b)->Material(materials) >= materials) {
                         return false;
                     }
                 }

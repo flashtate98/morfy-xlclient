@@ -439,10 +439,18 @@ CImVector CParticleEmitter2::InterpolateColorTrack(float t) {
     const M2PartTrack<C3Vector>* track = this->m_params.m_colorTrack;
     CImVector color;
 
+    // Not in the original: SXC, a retail emitter's EXP2 colorMult (1 otherwise), clamped to the byte; stock cast
+    // the float straight to it, which a value past 255 would wrap.
+    const float mult = this->m_sxcColorMult;
+    auto channel = [mult](float value) {
+        const float scaled = value * mult;
+        return static_cast<uint8_t>(CMath::fint_(scaled < 0.0f ? 0.0f : (scaled > 255.0f ? 255.0f : scaled)));
+    };
+
     if (track->m_values.m_count == 1) {
-        color.b = static_cast<uint8_t>(CMath::fint_(track->m_values[0].z));
-        color.g = static_cast<uint8_t>(CMath::fint_(track->m_values[0].y));
-        color.r = static_cast<uint8_t>(CMath::fint_(track->m_values[0].x));
+        color.b = channel(track->m_values[0].z);
+        color.g = channel(track->m_values[0].y);
+        color.r = channel(track->m_values[0].x);
         color.a = 0xFF;
         return color;
     }
@@ -467,10 +475,10 @@ CImVector CParticleEmitter2::InterpolateColorTrack(float t) {
         b = blend * (value1.z - value0.z) + value0.z;
     }
 
-    color.b = static_cast<uint8_t>(CMath::fint_(b));
+    color.b = channel(b);
     color.a = 0xFF;
-    color.r = static_cast<uint8_t>(CMath::fint_(r));
-    color.g = static_cast<uint8_t>(CMath::fint_(g));
+    color.r = channel(r);
+    color.g = channel(g);
 
     return color;
 }
@@ -685,7 +693,9 @@ void CParticleEmitter2::InterpolateAllTracks(const CParticle2& particle, CImVect
     CRndSeed seed(particle.m_randomSeed);
 
     *color = this->InterpolateColorTrack(t);
-    color->a = static_cast<uint8_t>(CMath::fint_(PartTrackSample(*this->m_params.m_alphaTrack, t) * this->m_alphaScale * 255.0f));
+    // SXC: times a retail emitter's EXP2 alphaMult (1 otherwise), clamped to the byte.
+    const float alpha = PartTrackSample(*this->m_params.m_alphaTrack, t) * this->m_alphaScale * this->m_sxcAlphaMult * 255.0f;
+    color->a = static_cast<uint8_t>(CMath::fint_(alpha < 0.0f ? 0.0f : (alpha > 255.0f ? 255.0f : alpha)));
     *scale = PartTrackSample(*this->m_params.m_scaleTrack, t);
 
     *headCell = 0;
@@ -931,8 +941,9 @@ int32_t CParticleEmitter2::RenderParticle(CParticle2_Model& particle, const C44M
 
     float t = particle.m_age / life;
     CImVector color = this->InterpolateColorTrack(t);
-    float alpha = PartTrackSample(*this->m_params.m_alphaTrack, t) * this->m_alphaScale * 255.0f;
-    uint8_t alphaByte = static_cast<uint8_t>(CMath::fint_(alpha));
+    // SXC: times a retail emitter's EXP2 alphaMult (1 otherwise), clamped to the byte.
+    float alpha = PartTrackSample(*this->m_params.m_alphaTrack, t) * this->m_alphaScale * this->m_sxcAlphaMult * 255.0f;
+    uint8_t alphaByte = static_cast<uint8_t>(CMath::fint_(alpha < 0.0f ? 0.0f : (alpha > 255.0f ? 255.0f : alpha)));
     C2Vector scale = PartTrackSample(*this->m_params.m_scaleTrack, t);
 
     float twinkleScale = CParticleEmitter2::s_rndTable[twinkle] * this->m_twinkleScaleSpan + this->m_twinkleScaleBase;

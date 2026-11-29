@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "Engine/Source/Retail/RetailModel.h"
 #include "Engine/Source/Retail/SourceContext.h"
 
 namespace Retail {
@@ -40,6 +41,9 @@ public:
     bool PathOf(uint32_t id, std::string& path);
     // Drops the published dependency names once the last CM2Shared using the model goes away.
     void ReleaseModel(const char* name);
+    // A prepared model's EXP2 records, one per particle emitter (RetailModel.h, ParticleExtra). False when the
+    // model isn't a retail one this source prepared or has no EXP2.
+    bool ParticleExtras(const char* name, std::vector<ParticleExtra>& extras);
 
 private:
     struct Impl;

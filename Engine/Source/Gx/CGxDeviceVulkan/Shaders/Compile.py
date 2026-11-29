@@ -100,6 +100,12 @@ OUTPUTS = [
         ("WmoWindow.frag", "kWmoGlassFrag", ["GLASS=1"]),   # the glass's depth: where the view enters and leaves a window (Vulkan/WmoWindows)
         ("WmoWindow.frag", "kWmoGlassFarFrag", ["GLASS=1", "FAR=1"]),   # ... and the next window it enters after (reads the first two)
     ]),
+    # SXC: our model shader for retail models (kb: model-uber-shader), in place of the translated model records when
+    # Model/OurShader is on.
+    ("ModelSpirv.inc", [
+        ("Model.vert", "kModelVert"),
+        ("Model.frag", "kModelFrag"),
+    ]),
 ]
 
 

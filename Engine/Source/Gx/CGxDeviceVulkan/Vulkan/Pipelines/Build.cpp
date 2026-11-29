@@ -263,6 +263,23 @@ namespace
                 AddAttribute(k, in, 5, kAttribTexCoord1, VK_FORMAT_R32G32_SFLOAT, kConstantTexcoordOffset);
                 return true;
 
+            // SXC: our model shader (Shaders/Model.vert) reads position0, normal0, texcoord0, texcoord1 and the bones'
+            // blendweight0 / blendindices0 (zero from the constant stream where the vertex has none: the bones'
+            // specialization then reads neither).
+            case VertexProgram::Model:
+                if (!(k.attribMask & (1u << kAttribNormal)))
+                {
+                    why = "the model vertex has no normal";
+                    return false;
+                }
+                AddAttribute(k, in, 0, kAttribPosition, VK_FORMAT_R32G32B32_SFLOAT, 0);
+                AddAttribute(k, in, 1, kAttribNormal, VK_FORMAT_R32G32B32_SFLOAT, 0);
+                AddAttribute(k, in, 4, kAttribTexCoord0, VK_FORMAT_R32G32_SFLOAT, kConstantTexcoordOffset);
+                AddAttribute(k, in, 5, kAttribTexCoord1, VK_FORMAT_R32G32_SFLOAT, kConstantTexcoordOffset);
+                AddAttribute(k, in, 6, kAttribBlendWeight, VK_FORMAT_R32G32_SFLOAT, kConstantTexcoordOffset);
+                AddAttribute(k, in, 7, kAttribBlendIndices, VK_FORMAT_R32G32_SFLOAT, kConstantTexcoordOffset);
+                return true;
+
             case VertexProgram::Translated:
             {
                 const manifest::Record* r = manifest::At(k.vertexRecord);
@@ -389,6 +406,13 @@ namespace
             return false;
         }
         if (v == VertexProgram::Wmo) return true;
+        // SXC: and our model shader's.
+        if ((v == VertexProgram::Model) != (f == FragmentProgram::Model))
+        {
+            why = "our model shader is paired with another program";
+            return false;
+        }
+        if (v == VertexProgram::Model) return true;
         // SXC: and the liquid windows' (Vulkan/WmoWindows).
         if ((v == VertexProgram::WmoWindow) != (f == FragmentProgram::WmoWindow || f == FragmentProgram::WmoGlass || f == FragmentProgram::WmoGlassFar))
         {

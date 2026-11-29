@@ -1,0 +1,131 @@
+#include "SXC/ModelShader/ModelShader.h"
+
+#include <cstring>
+#include "SXC/Settings/Settings.h"
+
+namespace {
+    bool s_drawing = false;
+    SXC::ModelShader::Batch s_batch;
+
+    SXC::Settings::Bool& Setting() {
+        static SXC::Settings::Bool s_setting("Model", "OurShader", false, "Our model shader (Vulkan)",
+            "Draw retail (MD21) models with our own shader instead of the translated stock and Cataclysm ones (kb: model-uber-shader): "
+            "retail's combiners, lit per pixel, the sun shadow on every batch, the edge fade from the model's EDGF. Off until it matches. "
+            "Crossfades, guild, Illum, the depth fade and three combiners stay translated; 3.3.5 models always do.");
+        return s_setting;
+    }
+
+    // Retail's pixel combiners in wowdev's order (the index WoW Forever's combiners_uber_* programs switch on), and the
+    // textures each samples; 0 where our shader doesn't draw it yet.
+    struct Combiner { const char* name; uint32_t textures; };
+    constexpr Combiner kCombiners[] = {
+        /*  0 */ {"Combiners_Opaque", 1},                     /*  1 */ {"Combiners_Mod", 1},
+        /*  2 */ {"Combiners_Opaque_Mod", 2},                 /*  3 */ {"Combiners_Opaque_Mod2x", 2},
+        /*  4 */ {"Combiners_Opaque_Mod2xNA", 2},             /*  5 */ {"Combiners_Opaque_Opaque", 2},
+        /*  6 */ {"Combiners_Mod_Mod", 2},                    /*  7 */ {"Combiners_Mod_Mod2x", 2},
+        /*  8 */ {"Combiners_Mod_Add", 2},                    /*  9 */ {"Combiners_Mod_Mod2xNA", 2},
+        /* 10 */ {"Combiners_Mod_AddNA", 2},                  /* 11 */ {"Combiners_Mod_Opaque", 2},
+        /* 12 */ {"Combiners_Opaque_Mod2xNA_Alpha", 2},       /* 13 */ {"Combiners_Opaque_AddAlpha", 2},
+        /* 14 */ {"Combiners_Opaque_AddAlpha_Alpha", 2},
+        // TODO(model-uber-shader): 15 and 25 read c_genericParams[0].z, 35 the whole row; their source in the draw is unknown.
+        /* 15 */ {"Combiners_Opaque_Mod2xNA_Alpha_Add", 0},
+        /* 16 */ {"Combiners_Mod_AddAlpha", 2},               /* 17 */ {"Combiners_Mod_AddAlpha_Alpha", 2},
+        /* 18 */ {"Combiners_Opaque_Alpha_Alpha", 2},         /* 19 */ {"Combiners_Opaque_Mod2xNA_Alpha_3s", 3},
+        /* 20 */ {"Combiners_Opaque_AddAlpha_Wgt", 2},        /* 21 */ {"Combiners_Mod_Add_Alpha", 2},
+        /* 22 */ {"Combiners_Opaque_ModNA_Alpha", 2},         /* 23 */ {"Combiners_Mod_AddAlpha_Wgt", 2},
+        /* 24 */ {"Combiners_Opaque_Mod_Add_Wgt", 2},         /* 25 */ {"Combiners_Opaque_Mod2xNA_Alpha_UnshAlpha", 0},
+        // TODO(model-uber-shader): the crossfades (26, 28), guild (30-32), the depth fade and Illum (later steps).
+        /* 26 */ {"Combiners_Mod_Dual_Crossfade", 0},         /* 27 */ {"Combiners_Opaque_Mod2xNA_Alpha_Alpha", 3},
+        /* 28 */ {"Combiners_Mod_Masked_Dual_Crossfade", 0},  /* 29 */ {"Combiners_Opaque_Alpha", 2},
+    };
+}
+
+namespace SXC::ModelShader {
+    bool OurShader() {
+        return Setting().Get();
+    }
+
+    bool Decode(const char* vertex, const char* pixel, Batch& out) {
+        if (!vertex || !pixel) {
+            return false;
+        }
+
+        out = Batch();
+        uint32_t textures = 0;
+        bool found = false;
+
+        for (uint32_t i = 0; i < sizeof(kCombiners) / sizeof(kCombiners[0]); i++) {
+            if (std::strcmp(kCombiners[i].name, pixel) == 0) {
+                out.combiner = i;
+                textures = kCombiners[i].textures;
+                found = true;
+                break;
+            }
+        }
+
+        if (!found || textures == 0) {
+            return false;
+        }
+
+        // Diffuse_[EdgeFade_]S1[_S2[_S3]], each S T1 (UV set 1, matrix c6/c7), T2 (UV set 2, c8/c9) or Env (a sphere map).
+        // Color_ and CDiffuse_ vertex shaders (a colour from the draw) aren't ours yet.
+        const char* at = vertex;
+
+        if (std::strncmp(at, "Diffuse_", 8) != 0) {
+            return false;
+        }
+
+        at += 8;
+
+        if (std::strncmp(at, "EdgeFade_", 9) == 0) {
+            out.edgeFade = true;
+            at += 9;
+        }
+
+        uint32_t stages = 0;
+
+        while (*at) {
+            uint32_t source;
+            size_t length;
+
+            if (std::strncmp(at, "T1", 2) == 0) {
+                source = kSourceT1, length = 2;
+            } else if (std::strncmp(at, "T2", 2) == 0) {
+                source = kSourceT2, length = 2;
+            } else if (std::strncmp(at, "Env", 3) == 0) {
+                source = kSourceEnv, length = 3;
+            } else {
+                return false;
+            }
+
+            if (stages >= 3) {
+                return false;   // Diffuse_T1_T1_T1_T2 (the crossfades): four stages
+            }
+
+            out.sources[stages++] = source;
+            at += length;
+
+            if (*at == '_') {
+                at++;
+            } else if (*at) {
+                return false;
+            }
+        }
+
+        return stages >= textures;
+    }
+
+    void BeginDraw(const Batch& batch) {
+        s_drawing = true;
+        s_batch = batch;
+    }
+
+    void EndDraw() {
+        s_drawing = false;
+    }
+
+    bool Drawing(Batch& batch) {
+        batch = s_batch;
+        return s_drawing;
+    }
+}

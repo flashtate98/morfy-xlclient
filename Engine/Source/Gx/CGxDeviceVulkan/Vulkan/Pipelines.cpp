@@ -255,6 +255,8 @@ namespace gxvk::vk::pipelines
         else if (draw.fragment == FragmentProgram::Wmo || draw.fragment == FragmentProgram::WmoWindow || draw.fragment == FragmentProgram::WmoGlass
                  || draw.fragment == FragmentProgram::WmoGlassFar)
             samplerMask = wmo::SamplerMask(draw.wmoOptions);  // SXC: what our WMO pixel module declares
+        else if (draw.fragment == FragmentProgram::Model)
+            samplerMask = model::SamplerMask(draw.modelOptions);  // SXC: what our model pixel module declares
         else if (draw.fragment == FragmentProgram::FixedFunction || draw.fragment == FragmentProgram::FixedFunctionTranslated
                  || draw.fragment == FragmentProgram::Decal)
             samplerMask = 3u;
@@ -265,7 +267,8 @@ namespace gxvk::vk::pipelines
         const bool cover = draw.fragment == FragmentProgram::Terrain || draw.fragment == FragmentProgram::Decal
                            || (draw.vertex == VertexProgram::Translated && draw.vertexRecord && draw.vertexRecord->grass);
         const bool lit = (draw.fragment == FragmentProgram::Translated && draw.fragmentRecord && draw.fragmentRecord->lights)
-                         || draw.fragment == FragmentProgram::Wmo;   // SXC: our WMO shader takes our lights
+                         || draw.fragment == FragmentProgram::Wmo    // SXC: our WMO shader takes our lights
+                         || draw.fragment == FragmentProgram::Model; // SXC: and our model shader
         // Our water (SXC/Water): the scene behind it in set 2, the lights' set 3.
         // SXC: the liquid windows read it too (Vulkan/WmoWindows).
         const bool water = draw.fragment == FragmentProgram::Water || draw.fragment == FragmentProgram::WmoWindow || draw.fragment == FragmentProgram::WmoGlass
@@ -306,6 +309,7 @@ namespace gxvk::vk::pipelines
         k.plantStream     = draw.plantStream >= 0 ? static_cast<uint32_t>(draw.plantStream) + 1u : 0u;
         k.copyStream      = draw.copyStream >= 0 ? static_cast<uint32_t>(draw.copyStream) + 1u : 0u;
         k.wmoOptions      = draw.vertex == VertexProgram::Wmo || draw.vertex == VertexProgram::WmoWindow ? draw.wmoOptions : 0u;   // SXC: our WMO shader
+        k.modelOptions    = draw.vertex == VertexProgram::Model ? draw.modelOptions : 0u;   // SXC: our model shader
 
         const Entry* entry = Lookup(k);
         if (!entry || entry->pipeline == VK_NULL_HANDLE)

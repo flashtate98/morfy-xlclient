@@ -28,6 +28,7 @@
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/WmoExtra.hpp" // SXC: our WMO shader's extra vertex data
 #include "SXC/Lights/Lights.h"
 #include "SXC/Wmo/Wmo.h"  // SXC: our WMO shader's seam
+#include "SXC/ModelShader/ModelShader.h"  // SXC: our model shader's seam
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame.hpp"  // SXC:
 
 namespace {
@@ -178,6 +179,7 @@ namespace {
     std::unordered_map<const CGxShader*, TerrainDecode> g_terrainDecodes;
     uint64_t g_terrainDraws = 0, g_terrainStock = 0;
     uint64_t g_wmoDraws = 0;   // SXC: our WMO shader's draws
+    uint64_t g_modelDraws = 0; // SXC: our model shader's draws
 
     // "Family:n" -> family, n (n = 0 when the name has no permutation).
     bool SplitName(const char* name, char* family, size_t size, uint32_t& n) {
@@ -608,6 +610,56 @@ uint32_t CGxDeviceVulkan::IShaderPrograms(pipelines::Draw& draw) {
                          static_cast<uint32_t>(draw.blend), wmoBlend, draw.wmoOptions, vsShader->m_key.m_str, psShader->m_key.m_str);
 
             return wmo::SamplerMask(draw.wmoOptions);
+        }
+    }
+
+    // SXC: our model shader (Shaders/Model.vert, Model.frag; kb: model-uber-shader) for a retail model's batch it covers,
+    // when Model/OurShader is on. The batch (retail's combiner, the stages' coordinates, the edge fade) comes from
+    // SXC::ModelShader (CM2SceneRender::DrawBatch); lit, the stock local lights and the bones from the vertex record's
+    // permutation (n = lit + 2 (lights + 5 (bones + 3 shadow)), CM2Scene::ComputeElementShaders), the shadow mode from the
+    // pixel record's (m mod 4). It reads the registers up to the bone palettes and the shadow matrices, and our lights.
+    SXC::ModelShader::Batch modelBatch;
+    if (vsTranslated && psTranslated && SXC::ModelShader::Drawing(modelBatch) && gxvk::vk::lights::Ready()) {
+        const CGxShader* vsShader = static_cast<const CGxShader*>(this->m_appRenderStates[GxRs_VertexShader].m_value.m_data.p);
+        const CGxShader* psShader = static_cast<const CGxShader*>(this->m_appRenderStates[GxRs_PixelShader].m_value.m_data.p);
+        char vsFamily[64], psFamily[64];
+        uint32_t n = 0, m = 0;
+
+        if (SplitName(vsShader->m_key.m_str, vsFamily, sizeof(vsFamily), n) && SplitName(psShader->m_key.m_str, psFamily, sizeof(psFamily), m) && n < 90) {
+            namespace model = pipelines::model;
+            const uint32_t lights = (n / 2u) % 5u, bones = (n / 10u) % 3u;
+            draw.vertex = pipelines::VertexProgram::Model;
+            draw.fragment = pipelines::FragmentProgram::Model;
+            draw.vertexRecord = vs->record;
+            draw.modelOptions = (modelBatch.combiner & model::kCombinerMask) |
+                                ((modelBatch.sources[0] | (modelBatch.sources[1] << 2) | (modelBatch.sources[2] << 4)) << model::kSourceShift) |
+                                (modelBatch.edgeFade ? model::kEdgeFade : 0u) | (bones << model::kBonesShift) | ((n & 1u) ? model::kLit : 0u) |
+                                (lights << model::kLightsShift) | ((m % 4u) << model::kShadowShift) |
+                                (((m / 8u) & 1u) ? model::kAlphaTest : 0u);   // m = shadow + 4 (pcf + 2 alpha test)
+            // The edge fade's x, y, z (the material's EDGF) in the push block's first column (Model.vert).
+            draw.xform[0] = modelBatch.edge[0];
+            draw.xform[1] = modelBatch.edge[1];
+            draw.xform[2] = modelBatch.edge[2];
+            draw.xform[3] = 0.0f;
+            // The registers as for a translated module: past 256 rows only the bone palettes (and the shadow matrices
+            // below them), up to the end of the last palette.
+            draw.vertexRows = pipelines::kVertexRowsLarge;
+            uint32_t used = s_vertexRowsWritten < 256 ? s_vertexRowsWritten : 256;
+            used = CGxDevice::s_paletteEnd > used ? CGxDevice::s_paletteEnd : used;
+            used = used < s_vertexRowsWritten ? used : s_vertexRowsWritten;
+            draw.vertexRowsUsed = used < draw.vertexRows ? used : draw.vertexRows;
+
+            if (g_modelDraws++ == 0) {
+                SXC::LogOnce("gxvk-model-on", "vulkan: our model shader draws retail models (first: combiner %u, %s / %s)", modelBatch.combiner,
+                             vsShader->m_key.m_str, psShader->m_key.m_str);
+            }
+
+            char key[64];
+            SStrPrintf(key, sizeof(key), "gxvk-model %u %u", modelBatch.combiner, draw.modelOptions >> model::kSourceShift & 0x7Fu);
+            SXC::LogOnce(key, "vulkan: our model shader: combiner %u, options 0x%05x (%s / %s)", modelBatch.combiner, draw.modelOptions,
+                         vsShader->m_key.m_str, psShader->m_key.m_str);
+
+            return model::SamplerMask(draw.modelOptions);
         }
     }
 

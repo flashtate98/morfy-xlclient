@@ -112,6 +112,8 @@ namespace gxvk::vk::pipelines::detail
 
     /// The engine attribute indices (EGxVertexAttrib) the programs read.
     constexpr uint32_t kAttribPosition  = 0;
+    constexpr uint32_t kAttribBlendWeight  = 1;  // SXC: our model shader (the bones)
+    constexpr uint32_t kAttribBlendIndices = 2;
     constexpr uint32_t kAttribNormal    = 3;  // SXC: our terrain shader
     constexpr uint32_t kAttribColor0    = 4;
     constexpr uint32_t kAttribColor1    = 5;  // SXC: our WMO shader (the blend set)
@@ -119,8 +121,8 @@ namespace gxvk::vk::pipelines::detail
     constexpr uint32_t kAttribTexCoord1 = 7;
 
     /// Whether a program is of the translated family (reads set 1, the semantic interface).
-    inline bool TranslatedFamily(VertexProgram v) { return v == VertexProgram::Translated || v == VertexProgram::FixedFunctionSemantic || v == VertexProgram::Terrain || v == VertexProgram::Decal || v == VertexProgram::Water || v == VertexProgram::Wmo || v == VertexProgram::WmoWindow; }
-    inline bool TranslatedFamily(FragmentProgram f) { return f == FragmentProgram::Translated || f == FragmentProgram::FixedFunctionTranslated || f == FragmentProgram::Terrain || f == FragmentProgram::Decal || f == FragmentProgram::Water || f == FragmentProgram::Wmo || f == FragmentProgram::WmoWindow || f == FragmentProgram::WmoGlass || f == FragmentProgram::WmoGlassFar; }
+    inline bool TranslatedFamily(VertexProgram v) { return v == VertexProgram::Translated || v == VertexProgram::FixedFunctionSemantic || v == VertexProgram::Terrain || v == VertexProgram::Decal || v == VertexProgram::Water || v == VertexProgram::Wmo || v == VertexProgram::WmoWindow || v == VertexProgram::Model; }
+    inline bool TranslatedFamily(FragmentProgram f) { return f == FragmentProgram::Translated || f == FragmentProgram::FixedFunctionTranslated || f == FragmentProgram::Terrain || f == FragmentProgram::Decal || f == FragmentProgram::Water || f == FragmentProgram::Wmo || f == FragmentProgram::WmoWindow || f == FragmentProgram::WmoGlass || f == FragmentProgram::WmoGlassFar || f == FragmentProgram::Model; }
 
     /// What a pipeline is built from. Compared bytewise, so every byte is set (zeroed first).
     struct Key
@@ -150,6 +152,7 @@ namespace gxvk::vk::pipelines::detail
         uint32_t     plantStream;     ///< SXC: the plant rows' stream + 1; 0 none
         uint32_t     copyStream;      ///< SXC: the grass copies' number stream + 1; 0 none
         uint32_t     wmoOptions;      ///< SXC: VertexProgram::Wmo's options (wmo::k*), else 0
+        uint32_t     modelOptions;    ///< SXC: VertexProgram::Model's options (model::k*), else 0
     };
 
     struct Entry

@@ -44,6 +44,8 @@ public:
     // A prepared model's EXP2 records, one per particle emitter (RetailModel.h, ParticleExtra). False when the
     // model isn't a retail one this source prepared or has no EXP2.
     bool ParticleExtras(const char* name, std::vector<ParticleExtra>& extras);
+    // A prepared model's EDGF entries (the edge fade per material, RetailModel.h EdgeFade). False without.
+    bool EdgeFades(const char* name, std::vector<EdgeFade>& fades);
 
 private:
     struct Impl;

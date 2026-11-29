@@ -84,6 +84,14 @@ class CM2Shared {
         std::vector<uint8_t> cutoff;
     };
     std::vector<SxcParticleExtra> m_sxcParticles;
+    // Not in the original: SXC. A retail model's edge fade per material (EDGF: x, y, z; Retail::EdgeFade), read once in
+    // Initialize; a material without an entry takes Cataclysm's re-fitted (0.72, 0.385, 1.22). Our model shader reads it
+    // for its EdgeFade vertex shaders (SXC::Model; kb: model-uber-shader).
+    struct SxcEdgeFade {
+        float x = 0.72f, y = 0.385f, z = 1.22f;
+    };
+    std::vector<SxcEdgeFade> m_sxcEdgeFades;
+    SxcEdgeFade SxcEdgeFadeOf(uint32_t material) const { return material < m_sxcEdgeFades.size() ? m_sxcEdgeFades[material] : SxcEdgeFade(); }
     // Not in the original: SXC. A retail (MD21) model, served by Retail::LocalSource; set in Initialize, read where
     // asking the source each frame would cost (its batches' shaders and texture matrices follow retail).
     bool m_sxcRetail = false;
@@ -145,6 +153,10 @@ void M2RetailBatchShaders(const M2Batch* batch, const char** vertex, const char*
 // Not in the original: the shaders any batch of a retail model draws with: a packed one's as above, a non-packed
 // one's by retail's decode (Retail::RetailUnpackedShaders, CM2Shared::GetEffect). `cataFiles` as above.
 void M2RetailShaders(const M2Batch* batch, const char** vertex, const char** pixel, bool* cataFiles = nullptr);
+// Not in the original: SXC. Retail's own shader names for a retail model's batch (never a stand-in or a deployment fallback:
+// our model shader draws them itself; SXC::ModelShader). False where retail's can't be drawn (too few textures, unknown or
+// unavailable rows).
+bool M2RetailOwnShaders(const M2Batch* batch, const char** vertex, const char** pixel);
 #endif
 
 #endif

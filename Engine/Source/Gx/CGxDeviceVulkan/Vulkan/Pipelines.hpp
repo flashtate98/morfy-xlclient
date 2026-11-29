@@ -73,6 +73,7 @@ namespace gxvk::vk::pipelines
         Water         = 6,   // SXC: our water (SXC/Water)
         Wmo           = 7,   // SXC: our WMO shader (kb: our-shaders)
         WmoWindow     = 8,   // SXC: the liquid windows (10, 14): Wmo.vert's WINDOW build (Vulkan/WmoWindows)
+        Model         = 9,   // SXC: our model shader for retail models (kb: model-uber-shader)
         Count
     };
 
@@ -90,8 +91,33 @@ namespace gxvk::vk::pipelines
         WmoWindow     = 9,   // SXC: the liquid windows (10, 14), reading the water's scene copy (Vulkan/WmoWindows)
         WmoGlass      = 10,  // SXC: the liquid windows' glass depth (WmoWindow.frag's GLASS build; Vulkan/WmoWindows)
         WmoGlassFar   = 11,  // SXC: ... the next window the view enters after leaving the first (GLASS and FAR)
+        Model         = 12,  // SXC: our model shader for retail models (kb: model-uber-shader)
         Count
     };
+
+    // SXC: our model shader's options, packed (Shaders/Model.vert, Model.frag; kb: model-uber-shader). The same word for
+    // both stages: bits 0-4 retail's pixel combiner (SXC::ModelShader's list), 5-6 / 7-8 / 9-10 the three texture stages'
+    // coordinates (0 T1, 1 T2, 2 Env, 3 none), 11 the edge fade (Diffuse_EdgeFade_*), 12-13 the bones (the stock
+    // permutation's: 0 the c31 matrix, 1 one bone, 2 four weights), 14 lit (the stock local-lighting permutation), 15-17 the
+    // stock local lights (0-4), 18-19 the shadow mode (as the WMOs'), 20 the alpha test (the pixel permutation's: an alpha-key
+    // material, cut below pixel c2.w, the [Models] AlphaKeyRetail threshold).
+    namespace model
+    {
+        constexpr uint32_t kCombinerMask = 0x1Fu, kSourceShift = 5, kEdgeFade = 1u << 11, kBonesShift = 12, kLit = 1u << 14;
+        constexpr uint32_t kLightsShift = 15, kShadowShift = 18, kAlphaTest = 1u << 20;
+        inline uint32_t Combiner(uint32_t o) { return o & kCombinerMask; }
+        inline uint32_t Source(uint32_t o, uint32_t stage) { return (o >> (kSourceShift + 2u * stage)) & 3u; }
+        inline uint32_t Bones(uint32_t o) { return (o >> kBonesShift) & 3u; }
+        inline uint32_t Lights(uint32_t o) { return (o >> kLightsShift) & 7u; }
+        inline uint32_t ShadowMode(uint32_t o) { return (o >> kShadowShift) & 3u; }
+        /// The samplers the pixel module declares: the batch's textures (0, 1, 2) and the stock shadow cascades (4; 4-7 in
+        /// modes 2 and 3).
+        inline uint32_t SamplerMask(uint32_t o)
+        {
+            const uint32_t mode = ShadowMode(o);
+            return 0x7u | (mode >= 1 ? 1u << 4 : 0u) | (mode >= 2 ? 0xEu << 4 : 0u);
+        }
+    }
 
     // SXC: our WMO shader's options, packed (Shaders/Wmo.vert, Wmo.frag; kb: our-shaders). The same word
     // for both stages: bits 0-4 the material's retail shader id (0-31), 5 lit (the stock lighting mode
@@ -226,6 +252,7 @@ namespace gxvk::vk::pipelines
         uint32_t terrainFragment = 0;   ///< SXC: with FragmentProgram::Terrain, terrain::kFragment* options
         bool     terrainUnderlay = false; ///< SXC: a raised terrain chunk: draw it flat and lowered first (kVertexSunk)
         uint32_t wmoOptions      = 0;     ///< SXC: with VertexProgram::Wmo, wmo::k* options (both stages)
+        uint32_t modelOptions    = 0;     ///< SXC: with VertexProgram::Model, model::k* options (both stages)
         uint32_t lightsSurface = 0;       ///< SXC: which of our lights a lit translated module takes (lights::Surface: any, outdoor, indoor, off)
 
         /// The push constants (Shaders/Push.glsl): the transform (the row-major matrix, or c0..c3),

@@ -30,6 +30,7 @@
 #include "Engine/Source/Retail/RetailModel.h"
 #endif
 #include "SXC/Settings/Settings.h"  // SXC: [Models] AlphaKeyRetail
+#include "SXC/ModelShader/ModelShader.h"  // SXC: our model shader (kb: model-uber-shader)
 #include "WarcraftXL/Seams.h"
 
 namespace {
@@ -80,6 +81,33 @@ namespace {
         }
 
         GxShaderConstantsSet(GxSh_Pixel, 4, weights, 1);
+    }
+
+    // Not in the original: SXC, our model shader (SXC::ModelShader; kb: model-uber-shader). A retail model's batch whose
+    // retail shaders our program covers is announced to the device around its draw, with its material's edge fade (EDGF).
+    // True when announced (the caller ends it after the draw).
+    bool BeginModelShader(const CM2Model* model, const M2Batch* batch) {
+        if (!CShaderEffect::s_enableShaders || !model->m_shared->m_sxcRetail || !SXC::ModelShader::OurShader()) {
+            return false;
+        }
+
+        const char* vertex = nullptr;
+        const char* pixel = nullptr;
+        SXC::ModelShader::Batch announced;
+
+        if (!M2RetailOwnShaders(batch, &vertex, &pixel) || !SXC::ModelShader::Decode(vertex, pixel, announced)) {
+            return false;
+        }
+
+        if (announced.edgeFade) {
+            const CM2Shared::SxcEdgeFade fade = model->m_shared->SxcEdgeFadeOf(batch->m_materialIndex);
+            announced.edge[0] = fade.x;
+            announced.edge[1] = fade.y;
+            announced.edge[2] = fade.z;
+        }
+
+        SXC::ModelShader::BeginDraw(announced);
+        return true;
     }
 #endif
 }
@@ -681,7 +709,15 @@ void CM2SceneRender::DrawBatch() {
     if (CShaderEffect::s_enableShaders) {
         batch.m_minIndex = this->m_curSkinSection->m_vertexStart;
         batch.m_maxIndex = this->m_curSkinSection->m_vertexCount + this->m_curSkinSection->m_vertexStart - 1;
+#if defined(WOWDECOMP_RETAIL_MODELS)
+        const bool ours = BeginModelShader(this->m_curModel, this->m_curBatch);   // SXC: our model shader
+#endif
         g_theGxDevicePtr->Draw(&batch, 1);
+#if defined(WOWDECOMP_RETAIL_MODELS)
+        if (ours) {
+            SXC::ModelShader::EndDraw();
+        }
+#endif
     } else if (sharedVertices) {
         CGxMatrixStack& world = g_theGxDevicePtr->m_xforms[GxXform_World];
         world.m_dirty = 1;
@@ -881,7 +917,15 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
 
             batch.m_count = instances * this->m_curSkinSection->m_indexCount;
             batch.m_maxIndex = static_cast<uint16_t>(instances * this->m_curShared->m_skinData->m_vertices.m_count - 1);
+#if defined(WOWDECOMP_RETAIL_MODELS)
+            const bool ours = BeginModelShader(this->m_curModel, this->m_curBatch);   // SXC: our model shader
+#endif
             g_theGxDevicePtr->Draw(&batch, 1);
+#if defined(WOWDECOMP_RETAIL_MODELS)
+            if (ours) {
+                SXC::ModelShader::EndDraw();
+            }
+#endif
         }
     } else {
         for (uint32_t done = 0; done < total; done += instances) {

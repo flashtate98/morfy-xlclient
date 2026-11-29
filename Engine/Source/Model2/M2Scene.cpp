@@ -28,6 +28,7 @@
 #include <chrono>
 #include "SXC/Log.h"  // SXC:
 #include "SXC/Lights/Lights.h"  // SXC: the world's lights only on the world's scene
+#include "SXC/ModelShader/ModelShader.h"  // SXC: our model shader keeps a batch's shadow
 
 // SXC: the mesh IntersectHitTestTriangles is testing, for its out-of-range check and report: set by
 // HitTestGeometry (a skin section) and HitTestCollision (the collision mesh, section -1).
@@ -1569,14 +1570,20 @@ void __stdcall CM2Scene::ComputeElementShaders(M2Element* element) {
     // permutation for 3.3.5's shadow constants, so their vertex permutations write no shadow coordinates;
     // a shadowed pixel permutation would read them, and the draw is refused. Such a batch gets no shadow
     // (packed or not: a retail model's non-packed batches decode to Cata's Diffuse_T1_T1 and Diffuse_Env_T1 too).
-    // TODO: retail shadows every model batch (but material flag 0x100); our own model shader (kb: our-shaders).
+    // A batch our model shader draws (SXC::ModelShader; kb: model-uber-shader) keeps its shadow: our pair reads the stock
+    // shadow constants itself. TODO: retail shadows every model batch but material flag 0x100.
     if (shadow && (Retail::IsRetailPacked(element->m_batch->m_shader) || element->m_model->m_shared->m_sxcRetail)) {
         const char* vertex;
         const char* pixel;
         bool cataFiles = false;
         M2RetailShaders(element->m_batch, &vertex, &pixel, &cataFiles);
+        SXC::ModelShader::Batch ours;
+        const char* ownVertex = nullptr;
+        const char* ownPixel = nullptr;
+        const bool oursDraws = element->m_model->m_shared->m_sxcRetail && SXC::ModelShader::OurShader() &&
+                               M2RetailOwnShaders(element->m_batch, &ownVertex, &ownPixel) && SXC::ModelShader::Decode(ownVertex, ownPixel, ours);
 
-        if (cataFiles) {
+        if (cataFiles && !oursDraws) {
             shadow = 0;
         }
     }

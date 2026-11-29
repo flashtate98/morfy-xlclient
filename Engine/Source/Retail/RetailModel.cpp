@@ -103,6 +103,17 @@ bool Parse(const std::vector<uint8_t>& b, Chunks& out, std::string& error) {
                     }
                     break;
                 }
+                case 0x46474445: { // EDGF: 24-byte entries (x, y, z, a 16-bit material at +14), the chunk padded to 16
+                    for (size_t r = 0; r + 24 <= size && out.files.edgeFades.size() < 4096; r += 24) {
+                        EdgeFade fade;
+                        std::memcpy(&fade.x, b.data() + p + r, 4);
+                        std::memcpy(&fade.y, b.data() + p + r + 4, 4);
+                        std::memcpy(&fade.z, b.data() + p + r + 8, 4);
+                        fade.material = U16(b, p + r + 14);
+                        out.files.edgeFades.push_back(fade);
+                    }
+                    break;
+                }
                 default:
                     break; // Unknown optional chunks are retained in the original CDN cache.
             }

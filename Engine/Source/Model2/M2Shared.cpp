@@ -612,6 +612,23 @@ static void RetailUnpacked(uint32_t textureCount, uint16_t shader, const char** 
     }
 }
 
+bool M2RetailOwnShaders(const M2Batch* batch, const char** vertex, const char** pixel) {
+    if (Retail::IsRetailPacked(batch->m_shader)) {
+        const Retail::RetailShader& real = Retail::RetailPackedShader(batch->m_shader & Retail::kRetailIndexMask);
+
+        if (!real.vertex || real.unavailable || real.nameUnknown || batch->m_textureCount < real.textures) {
+            return false;
+        }
+
+        *vertex = real.vertex;
+        *pixel = real.pixel;
+        return true;
+    }
+
+    Retail::RetailUnpackedShaders(batch->m_textureCount, batch->m_shader, vertex, pixel);
+    return *vertex && *pixel;
+}
+
 void M2RetailShaders(const M2Batch* batch, const char** vertex, const char** pixel, bool* cataFiles) {
     if (Retail::IsRetailPacked(batch->m_shader)) {
         M2RetailBatchShaders(batch, vertex, pixel, nullptr, 0, cataFiles);
@@ -2067,6 +2084,20 @@ int32_t CM2Shared::Initialize() {
                 track->m_times.Set(times);
                 track->m_values.m_count = static_cast<uint32_t>(keys);
                 track->m_values.Set(values);
+            }
+        }
+    }
+
+    // Not in the original: SXC, a retail model's edge fade per material (see m_sxcEdgeFades).
+    this->m_sxcEdgeFades.clear();
+    std::vector<Retail::EdgeFade> fades;
+
+    if (this->m_sxcRetail && Retail::Source().EdgeFades(this->m_fileName, fades)) {
+        this->m_sxcEdgeFades.resize(this->m_data->m_materials.m_count);
+
+        for (const Retail::EdgeFade& fade : fades) {
+            if (fade.material < this->m_sxcEdgeFades.size()) {
+                this->m_sxcEdgeFades[fade.material] = SxcEdgeFade{fade.x, fade.y, fade.z};
             }
         }
     }

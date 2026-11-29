@@ -6,6 +6,7 @@
 #include "Engine/Source/Gx/CGxDeviceVulkan/Shaders/TerrainSpirv.inc"  // SXC: our terrain shader
 #include "Engine/Source/Gx/CGxDeviceVulkan/Shaders/WaterSpirv.inc"    // SXC: our water
 #include "Engine/Source/Gx/CGxDeviceVulkan/Shaders/WmoSpirv.inc"      // SXC: our WMO shader
+#include "Engine/Source/Gx/CGxDeviceVulkan/Shaders/ModelSpirv.inc"    // SXC: our model shader
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Cover.hpp"         // SXC: which set of its pixel modules
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/DeviceCaps.hpp"
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Ground.hpp"       // SXC: which WMO pixel module
@@ -129,6 +130,10 @@ namespace gxvk::vk::pipelines::detail
             || !(ground ? CreateModule(kWmoFragGround, sizeof kWmoFragGround, s.frag[static_cast<uint32_t>(FragmentProgram::Wmo)], "Wmo.frag (ground)")
                         : CreateModule(kWmoFrag, sizeof kWmoFrag, s.frag[static_cast<uint32_t>(FragmentProgram::Wmo)], "Wmo.frag")))
             return false;
+        // Our model shader for retail models (kb: model-uber-shader), in the generic slots.
+        if (!CreateModule(kModelVert, sizeof kModelVert, s.vert[static_cast<uint32_t>(VertexProgram::Model)], "Model.vert")
+            || !CreateModule(kModelFrag, sizeof kModelFrag, s.frag[static_cast<uint32_t>(FragmentProgram::Model)], "Model.frag"))
+            return false;
         // The liquid windows (10, 14), replayed after the water's scene copy (Vulkan/WmoWindows).
         if (!CreateModule(kWmoVertWindow, sizeof kWmoVertWindow, s.vert[static_cast<uint32_t>(VertexProgram::WmoWindow)], "Wmo.vert (window)")
             || !CreateModule(kWmoWindowFrag, sizeof kWmoWindowFrag, s.frag[static_cast<uint32_t>(FragmentProgram::WmoWindow)], "WmoWindow.frag")
@@ -177,9 +182,23 @@ namespace gxvk::vk::pipelines::detail
         return Specialize(storage, values, 7);
     }
 
+    // SXC: our model shader's constants (kb: model-uber-shader), the same for both stages: 0 retail's combiner, 1 the three
+    // stages' coordinates (2 bits each, stage 0 lowest), 2 the edge fade, 3 the bones, 4 lit, 5 the stock local lights,
+    // 6 the shadow mode, 7 the alpha test.
+    const VkSpecializationInfo* ModelSpecialization(const Key& k, TerrainSpecialization& storage)
+    {
+        const uint32_t o = k.modelOptions;
+        const uint32_t values[8] = {
+            model::Combiner(o), (o >> model::kSourceShift) & 0x3Fu, (o & model::kEdgeFade) ? 1u : 0u, model::Bones(o),
+            (o & model::kLit) ? 1u : 0u, model::Lights(o), model::ShadowMode(o), (o & model::kAlphaTest) ? 1u : 0u,
+        };
+        return Specialize(storage, values, 8);
+    }
+
     const VkSpecializationInfo* VertexSpecialization(const Key& k, TerrainSpecialization& storage)
     {
         if (k.vertex == static_cast<uint32_t>(VertexProgram::Wmo) || k.vertex == static_cast<uint32_t>(VertexProgram::WmoWindow)) return WmoSpecialization(k, storage);
+        if (k.vertex == static_cast<uint32_t>(VertexProgram::Model)) return ModelSpecialization(k, storage);
         if (k.vertex != static_cast<uint32_t>(VertexProgram::Terrain)) return nullptr;
         const uint32_t o = k.terrainVertex;
         const uint32_t values[8] = {
@@ -208,6 +227,7 @@ namespace gxvk::vk::pipelines::detail
     const VkSpecializationInfo* FragmentSpecialization(const Key& k, TerrainSpecialization& storage)
     {
         if (k.fragment == static_cast<uint32_t>(FragmentProgram::Wmo)) return WmoSpecialization(k, storage);
+        if (k.fragment == static_cast<uint32_t>(FragmentProgram::Model)) return ModelSpecialization(k, storage);
         if (k.fragment != static_cast<uint32_t>(FragmentProgram::Terrain)) return nullptr;
         // 3: the underlay of a raised chunk (its pixels don't write the covers' surface grid); 4: a second
         // view's copy (Vulkan/View.cpp: nor do its, they aren't the screen's).

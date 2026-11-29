@@ -803,6 +803,16 @@ bool LocalSource::ParticleExtras(const char* name, std::vector<ParticleExtra>& e
     return !extras.empty();
 }
 
+bool LocalSource::EdgeFades(const char* name, std::vector<EdgeFade>& fades) {
+    fades.clear();
+    const auto key = Normalize(name);
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    const auto model = m_impl->models.find(key);
+    if (model == m_impl->models.end() || !model->second.first) return false;
+    fades = model->second.first->files.edgeFades;
+    return !fades.empty();
+}
+
 LocalSource& Source() {
     static LocalSource source;
     return source;

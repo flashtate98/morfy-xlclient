@@ -40,6 +40,14 @@ struct ParticleExtra {
     std::vector<int16_t> cutoffValues;
 };
 
+// One material's edge fade (EDGF, 24 bytes an entry): the EdgeFade vertex shaders' visibility = pow(saturate((min(|N.V|, 1)
+// - y) / (x - y)), z), retail's Diffuse_EdgeFade_* (kb: model-uber-shader). Without an entry: (0.72, 0.385, 1.22), Cataclysm's
+// hard-coded fade re-fitted.
+struct EdgeFade {
+    float x = 0.72f, y = 0.385f, z = 1.22f;
+    uint16_t material = 0;
+};
+
 struct ModelFiles {
     uint32_t version = 0;
     uint32_t skeleton = 0;
@@ -47,6 +55,7 @@ struct ModelFiles {
     std::vector<uint32_t> textures;
     std::vector<AnimationFile> animations;
     std::vector<ParticleExtra> particles;   // EXP2, one per emitter; empty without the chunk
+    std::vector<EdgeFade> edgeFades;        // EDGF, by material; empty without the chunk
 };
 
 struct HelmetAnchor {

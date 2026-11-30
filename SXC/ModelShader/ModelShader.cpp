@@ -12,7 +12,7 @@ namespace {
             "Draw retail (MD21) models with our own shader instead of the translated stock and Cataclysm ones (kb: model-uber-shader): "
             "retail's combiners, lit per pixel, the sun shadow on every batch, the edge fade from the model's EDGF. On by default since "
             "2026-11-30 (Seyri). "
-            "Crossfades, guild, Illum, the depth fade and three combiners stay translated; 3.3.5 models always do.");
+            "Guild and the Color_ vertex shaders stay translated; 3.3.5 models always do.");
         return s_setting;
     }
 
@@ -46,8 +46,10 @@ namespace {
         return s_setting;
     }
 
-    // Retail's pixel combiners in wowdev's order (the index WoW Forever's combiners_uber_* programs switch on), and the
-    // textures each samples; 0 where our shader doesn't draw it yet.
+    // Retail's pixel combiners in wowdev's order (the index WoW Forever's combiners_uber_* programs switch on; the crossfades,
+    // guild and Illum are programs of their own there, kept at their places in the list), and the textures each samples; 0
+    // where our shader doesn't draw it yet. The texture weights (pixel c4, SetupRetailTextures; Forever's
+    // c_genericParams[0]) drive the _Wgt combiners, 15's and 25's third texture, the crossfades and 35's constant.
     struct Combiner { const char* name; uint32_t textures; };
     constexpr Combiner kCombiners[] = {
         /*  0 */ {"Combiners_Opaque", 1},                     /*  1 */ {"Combiners_Mod", 1},
@@ -58,16 +60,20 @@ namespace {
         /* 10 */ {"Combiners_Mod_AddNA", 2},                  /* 11 */ {"Combiners_Mod_Opaque", 2},
         /* 12 */ {"Combiners_Opaque_Mod2xNA_Alpha", 2},       /* 13 */ {"Combiners_Opaque_AddAlpha", 2},
         /* 14 */ {"Combiners_Opaque_AddAlpha_Alpha", 2},
-        // TODO(model-uber-shader): 15 and 25 read c_genericParams[0].z, 35 the whole row; their source in the draw is unknown.
-        /* 15 */ {"Combiners_Opaque_Mod2xNA_Alpha_Add", 0},
+        /* 15 */ {"Combiners_Opaque_Mod2xNA_Alpha_Add", 3},
         /* 16 */ {"Combiners_Mod_AddAlpha", 2},               /* 17 */ {"Combiners_Mod_AddAlpha_Alpha", 2},
         /* 18 */ {"Combiners_Opaque_Alpha_Alpha", 2},         /* 19 */ {"Combiners_Opaque_Mod2xNA_Alpha_3s", 3},
         /* 20 */ {"Combiners_Opaque_AddAlpha_Wgt", 2},        /* 21 */ {"Combiners_Mod_Add_Alpha", 2},
         /* 22 */ {"Combiners_Opaque_ModNA_Alpha", 2},         /* 23 */ {"Combiners_Mod_AddAlpha_Wgt", 2},
-        /* 24 */ {"Combiners_Opaque_Mod_Add_Wgt", 2},         /* 25 */ {"Combiners_Opaque_Mod2xNA_Alpha_UnshAlpha", 0},
-        // TODO(model-uber-shader): the crossfades (26, 28), guild (30-32), the depth fade and Illum (later steps).
-        /* 26 */ {"Combiners_Mod_Dual_Crossfade", 0},         /* 27 */ {"Combiners_Opaque_Mod2xNA_Alpha_Alpha", 3},
-        /* 28 */ {"Combiners_Mod_Masked_Dual_Crossfade", 0},  /* 29 */ {"Combiners_Opaque_Alpha", 2},
+        /* 24 */ {"Combiners_Opaque_Mod_Add_Wgt", 2},         /* 25 */ {"Combiners_Opaque_Mod2xNA_Alpha_UnshAlpha", 3},
+        /* 26 */ {"Combiners_Mod_Dual_Crossfade", 3},         /* 27 */ {"Combiners_Opaque_Mod2xNA_Alpha_Alpha", 3},
+        /* 28 */ {"Combiners_Mod_Masked_Dual_Crossfade", 4},  /* 29 */ {"Combiners_Opaque_Alpha", 2},
+        // TODO(model-uber-shader): guild needs the guild's colours from the unit (pixel c0, c1, c3 in Cataclysm's
+        // CM2SceneRender), which 3.3.5's models don't carry; Seyri: may need a core change to show at all.
+        /* 30 */ {"Guild", 0},                                /* 31 */ {"Guild_NoBorder", 0},
+        /* 32 */ {"Guild_Opaque", 0},
+        /* 33 */ {"Combiners_Mod_Depth", 0},                  // decoded as Mod with the depth fade (Decode)
+        /* 34 */ {"Illum", 2},                                /* 35 */ {"Combiners_Mod_Mod_Mod_Const", 3},
     };
 }
 
@@ -120,8 +126,11 @@ namespace SXC::ModelShader {
             return false;
         }
 
-        // Diffuse_[EdgeFade_]S1[_S2[_S3]], each S T1 (UV set 1, matrix c6/c7), T2 (UV set 2, c8/c9) or Env (a sphere map).
-        // Color_ and CDiffuse_ vertex shaders (a colour from the draw) aren't ours yet.
+        // Diffuse_[EdgeFade_]S1[_S2[_S3[_S4]]], each S T1 (UV set 1, matrix c6/c7), T2 (UV set 2, c8/c9) or Env (a sphere map).
+        // TODO(model-uber-shader): CDiffuse_ vertex shaders (a colour from the draw). Diffuse_T1_T2_T3 and Color_T1_T2_T3
+        // (0x801E / 0x801F, Mod_Mod_Mod_Const) read a third UV set, which M2 vertices don't have (WoW Forever's vertex
+        // programs: T3 the vertex's third texcoord, untransformed; Color_ a vertex colour and no normal), so no M2 batch
+        // can take them: they stay with the stand-in, and none of Seyri's 19,634 exported models has them (2026-11-30).
         const char* at = vertex;
 
         if (std::strncmp(at, "Diffuse_", 8) != 0) {
@@ -151,8 +160,8 @@ namespace SXC::ModelShader {
                 return false;
             }
 
-            if (stages >= 3) {
-                return false;   // Diffuse_T1_T1_T1_T2 (the crossfades): four stages
+            if (stages >= 4) {
+                return false;
             }
 
             out.sources[stages++] = source;

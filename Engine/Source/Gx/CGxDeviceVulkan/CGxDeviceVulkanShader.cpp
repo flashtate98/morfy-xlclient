@@ -632,8 +632,8 @@ uint32_t CGxDeviceVulkan::IShaderPrograms(pipelines::Draw& draw) {
             draw.vertex = pipelines::VertexProgram::Model;
             draw.fragment = pipelines::FragmentProgram::Model;
             draw.vertexRecord = vs->record;
-            draw.modelOptions = (modelBatch.combiner & model::kCombinerMask) |
-                                ((modelBatch.sources[0] | (modelBatch.sources[1] << 2) | (modelBatch.sources[2] << 4)) << model::kSourceShift) |
+            const uint32_t sources = modelBatch.sources[0] | (modelBatch.sources[1] << 2) | (modelBatch.sources[2] << 4) | (modelBatch.sources[3] << 6);
+            draw.modelOptions = (modelBatch.combiner & model::kCombinerMask) | ((sources & model::kSourceMask) << model::kSourceShift) |
                                 (modelBatch.edgeFade ? model::kEdgeFade : 0u) | (bones << model::kBonesShift) | ((n & 1u) ? model::kLit : 0u) |
                                 (lights << model::kLightsShift) | ((m % 4u) << model::kShadowShift) |
                                 (((m / 8u) & 1u) ? model::kAlphaTest : 0u);   // m = shadow + 4 (pcf + 2 alpha test)
@@ -678,8 +678,8 @@ uint32_t CGxDeviceVulkan::IShaderPrograms(pipelines::Draw& draw) {
             }
 
             char key[64];
-            SStrPrintf(key, sizeof(key), "gxvk-model %u %u", modelBatch.combiner, draw.modelOptions >> model::kSourceShift & 0x7Fu);
-            SXC::LogOnce(key, "vulkan: our model shader: combiner %u, options 0x%05x (%s / %s)", modelBatch.combiner, draw.modelOptions,
+            SStrPrintf(key, sizeof(key), "gxvk-model %u %u %u", modelBatch.combiner, model::Sources(draw.modelOptions), modelBatch.edgeFade ? 1u : 0u);
+            SXC::LogOnce(key, "vulkan: our model shader: combiner %u, options 0x%06x (%s / %s)", modelBatch.combiner, draw.modelOptions,
                          vsShader->m_key.m_str, psShader->m_key.m_str);
 
             return model::SamplerMask(draw.modelOptions);

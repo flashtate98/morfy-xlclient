@@ -10,7 +10,7 @@
 // translator adds it) and the stock alpha test (misc.x).
 
 layout(constant_id = 0) const int  kCombiner   = 0;
-layout(constant_id = 1) const int  kSources    = 63;
+layout(constant_id = 1) const int  kSources    = 255;
 layout(constant_id = 2) const bool kEdgeFade   = false;
 layout(constant_id = 3) const int  kBones      = 0;
 layout(constant_id = 4) const bool kLit        = false;
@@ -28,12 +28,14 @@ layout(location = 7) in vec4 inShadow0;
 layout(location = 8) in vec4 inShadow1;
 layout(location = 9) in vec4 inShadow2;
 layout(location = 10) in float inFog;
+layout(location = 11) in vec2 inTex3;
 
 layout(location = 0) out vec4 oC0;
 
 layout(set = 0, binding = 0) uniform sampler2D s0;
 layout(set = 0, binding = 1) uniform sampler2D s1;
 layout(set = 0, binding = 2) uniform sampler2D s2;
+layout(set = 0, binding = 3) uniform sampler2D s3;   // the masked crossfade's mask (white for other batches)
 layout(set = 0, binding = 4) uniform sampler2D s4;
 layout(set = 0, binding = 5) uniform sampler2D s5;
 layout(set = 0, binding = 6) uniform sampler2D s6;
@@ -182,6 +184,24 @@ vec4 StockLight(vec3 n)
 
 float Luminance(vec3 c) { return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b; }
 
+// Retail's Illum (WoW Forever's illum program): the sun's specular from the second texture, added after the light. Its red is
+// the reflectance head-on (Schlick's F0), its alpha x 64 the power; normalised Blinn-Phong, x N.L, x 0.8 x the shadow. Retail
+// takes the sun's specular colour, which 3.3.5 doesn't have: the sun's colour (c10) instead.
+vec3 IllumSpecular(vec3 n, vec4 t1, float shadow)
+{
+    if (!kLit)
+    {
+        return vec3(0.0);
+    }
+
+    vec3 l = dot(regs.v[12].xyz, regs.v[12].xyz) > 0.0 ? normalize(-regs.v[12].xyz) : vec3(0.0, 0.0, 1.0);
+    vec3 h = normalize(l + normalize(-inView));
+    float power = t1.a * 64.0;
+    float spec = (power + 2.0) / 8.0 * pow(clamp(dot(n, h), 0.0, 1.0), power);
+    float fresnel = mix(pow(1.0 - clamp(dot(l, h), 0.0, 1.0), 5.0), 1.0, t1.r);
+    return fresnel * spec * regs.v[10].xyz * clamp(dot(n, l), 0.0, 1.0) * 0.8 * shadow;
+}
+
 void main()
 {
     vec3 n = normalize(inNormal);
@@ -191,7 +211,12 @@ void main()
     vec4 t0 = texture(s0, inTex0);
     vec4 t1 = texture(s1, inTex1);
     vec4 t2 = texture(s2, inTex2);
-    vec4 w = regs.p[4];   // the texture weights (SetupRetailTextures: x texture 0, y texture 1)
+    vec4 t3 = texture(s3, inTex3);
+    // The texture weights, one per texture (SetupRetailTextures, as Cataclysm's SetupTextures; WoW Forever's
+    // c_genericParams[0], whose .y / .z its crossfades and 15 / 25 read): 1 without the batch's flag 0x40.
+    vec4 w = regs.p[4];
+    // The sun shadow's 0 shadowed .. 1 lit (Illum's specular takes it too).
+    float sunLit = SunShadow();
 
     // Retail's combiner: base (lit), added (unlit), alpha.
     vec3 base = t0.rgb;
@@ -215,6 +240,8 @@ void main()
     case 12: base = mix(t0.rgb * t1.rgb * 2.0, t0.rgb, t0.a); alpha = 1.0; break;                 // Opaque_Mod2xNA_Alpha
     case 13: base = t0.rgb; added = t1.rgb * t1.a; alpha = 1.0; break;                            // Opaque_AddAlpha
     case 14: base = t0.rgb; added = t1.rgb * t1.a * (1.0 - t0.a); alpha = 1.0; break;             // Opaque_AddAlpha_Alpha
+    case 15: base = mix(t0.rgb * t1.rgb * 2.0, t0.rgb, t0.a);                                     // Opaque_Mod2xNA_Alpha_Add
+             added = t2.rgb * t2.a * w.z; alpha = 1.0; break;
     case 16: base = t0.rgb; added = t1.rgb * t1.a; alpha = t0.a; break;                           // Mod_AddAlpha
     case 17: base = t0.rgb; added = t1.rgb * t1.a * (1.0 - t0.a);                                 // Mod_AddAlpha_Alpha
              alpha = t0.a + t1.a * Luminance(t1.rgb); break;
@@ -225,8 +252,27 @@ void main()
     case 22: base = mix(t0.rgb * t1.rgb, t0.rgb, t0.a); alpha = 1.0; break;                       // Opaque_ModNA_Alpha
     case 23: base = t0.rgb; added = t1.rgb * t1.a * w.y; alpha = t0.a; break;                     // Mod_AddAlpha_Wgt
     case 24: base = mix(t0.rgb, t1.rgb, t1.a); added = t0.rgb * t0.a * w.x; alpha = 1.0; break;   // Opaque_Mod_Add_Wgt
+    case 25:                                                                                      // Opaque_Mod2xNA_Alpha_UnshAlpha
+    {
+        float glow = clamp(t2.a * w.z, 0.0, 1.0);
+        base = mix(t0.rgb * t1.rgb * 2.0, t0.rgb, t0.a) * (1.0 - glow); added = t2.rgb * glow; alpha = 1.0;
+        break;
+    }
+    case 26:                                                                                      // Mod_Dual_Crossfade
+    case 28:                                                                                      // Mod_Masked_Dual_Crossfade
+    {
+        // Three textures at the first coordinates, faded by the second's and third's weights; the masked one's alpha times
+        // the fourth texture's (the second coordinates).
+        vec4 c = mix(mix(t0, t1, clamp(w.y, 0.0, 1.0)), t2, clamp(w.z, 0.0, 1.0));
+        base = c.rgb; alpha = kCombiner == 28 ? c.a * t3.a : c.a;
+        break;
+    }
     case 27: base = mix(mix(t0.rgb * t1.rgb * 2.0, t2.rgb, t2.a), t0.rgb, t0.a); alpha = 1.0; break;  // Opaque_Mod2xNA_Alpha_Alpha
     case 29: base = mix(t0.rgb, t1.rgb, t1.a); alpha = 1.0; break;                                // Opaque_Alpha
+    case 34: base = t0.rgb; added = IllumSpecular(n, t1, sunLit); alpha = t0.a; break;            // Illum
+    // Mod_Mod_Mod_Const: the constant is c_genericParams[0], which the crossfades read as the weights [believed]. No M2 batch
+    // reaches it yet (its vertex shaders want a third UV set; SXC::ModelShader::Decode).
+    case 35: { vec4 c = t0 * t1 * t2 * w; base = c.rgb; alpha = c.a; break; }
     default: break;
     }
 
@@ -267,7 +313,7 @@ void main()
 #endif
 
     // Times the sun shadow's 0.7..1.
-    float shade = SunShadow() * 0.3 + 0.7;
+    float shade = sunLit * 0.3 + 0.7;
     vec3 colour = base * light.rgb * shade + added;
 
     // The stock fog: toward the fog colour as the factor falls.

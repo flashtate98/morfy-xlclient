@@ -183,14 +183,14 @@ namespace gxvk::vk::pipelines::detail
         return Specialize(storage, values, 7);
     }
 
-    // SXC: our model shader's constants (kb: model-uber-shader), the same for both stages: 0 retail's combiner, 1 the three
+    // SXC: our model shader's constants (kb: model-uber-shader), the same for both stages: 0 retail's combiner, 1 the four
     // stages' coordinates (2 bits each, stage 0 lowest), 2 the edge fade, 3 the bones, 4 lit, 5 the stock local lights,
     // 6 the shadow mode, 7 the alpha test.
     const VkSpecializationInfo* ModelSpecialization(const Key& k, TerrainSpecialization& storage)
     {
         const uint32_t o = k.modelOptions;
         const uint32_t values[8] = {
-            model::Combiner(o), (o >> model::kSourceShift) & 0x3Fu, (o & model::kEdgeFade) ? 1u : 0u, model::Bones(o),
+            model::Combiner(o), model::Sources(o), (o & model::kEdgeFade) ? 1u : 0u, model::Bones(o),
             (o & model::kLit) ? 1u : 0u, model::Lights(o), model::ShadowMode(o), (o & model::kAlphaTest) ? 1u : 0u,
         };
         return Specialize(storage, values, 8);

@@ -2198,7 +2198,7 @@ uint32_t CM2Model::GetNumGeometryBatches() {
             alpha *= this->m_colors[batch->m_colorIndex].m_alphaTrack.m_currentValue;
         }
 
-        if (batch->m_textureCount) {
+        if (this->m_shared->SxcAlphaTakesWeight(batch)) {  // SXC: not a retail batch's per-texture weights (flag 0x40)
             alpha *= this->m_textureWeights[data->m_textureWeightCombos[batch->m_textureWeightComboIndex]].m_currentValue;
         }
 
@@ -2251,7 +2251,7 @@ uint32_t CM2Model::GetNumCombinableDoodadBatches() {
             alpha *= this->m_colors[batch->m_colorIndex].m_alphaTrack.m_currentValue;
         }
 
-        if (batch->m_textureCount) {
+        if (this->m_shared->SxcAlphaTakesWeight(batch)) {  // SXC: not a retail batch's per-texture weights (flag 0x40)
             alpha *= this->m_textureWeights[data->m_textureWeightCombos[batch->m_textureWeightComboIndex]].m_currentValue;
         }
 
@@ -2303,7 +2303,7 @@ uint32_t CM2Model::GetNumPrimitives() {
             alpha *= this->m_colors[batch->m_colorIndex].m_alphaTrack.m_currentValue;
         }
 
-        if (batch->m_textureCount) {
+        if (this->m_shared->SxcAlphaTakesWeight(batch)) {  // SXC: not a retail batch's per-texture weights (flag 0x40)
             alpha *= this->m_textureWeights[this->m_shared->m_data->m_textureWeightCombos[batch->m_textureWeightComboIndex]].m_currentValue;
         }
 
@@ -7841,7 +7841,7 @@ void CM2Model::GatherModelBatchesShadowMap(CModelBatchList& untextured, CModelBa
             alpha *= this->m_colors[batch->m_colorIndex].m_alphaTrack.m_currentValue;
         }
 
-        if (batch->m_textureCount) {
+        if (this->m_shared->SxcAlphaTakesWeight(batch)) {  // SXC: not a retail batch's per-texture weights (flag 0x40)
             alpha *= this->m_textureWeights[data->m_textureWeightCombos[batch->m_textureWeightComboIndex]].m_currentValue;
         }
 

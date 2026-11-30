@@ -616,10 +616,9 @@ bool M2RetailOwnShaders(const M2Batch* batch, const char** vertex, const char** 
     if (Retail::IsRetailPacked(batch->m_shader)) {
         const Retail::RetailShader& real = Retail::RetailPackedShader(batch->m_shader & Retail::kRetailIndexMask);
 
-        // The depth-fade rows are unavailable to the translated shaders only: our model shader draws them (SXC::ModelShader).
-        const bool depthRow = real.pixel && std::strstr(real.pixel, "_Depth") != nullptr;
-
-        if (!real.vertex || (real.unavailable && !depthRow) || real.nameUnknown || batch->m_textureCount < real.textures) {
+        // Retail's names even where the translated shaders can't draw them (`unavailable`: the depth fade, Illum, retail's own
+        // programs): SXC::ModelShader::Decode decides what our model shader covers (not guild, not a third UV set).
+        if (!real.vertex || real.nameUnknown || batch->m_textureCount < real.textures) {
             return false;
         }
 

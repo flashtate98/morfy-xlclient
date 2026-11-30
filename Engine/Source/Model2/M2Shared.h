@@ -104,6 +104,13 @@ class CM2Shared {
     // Not in the original: SXC. A retail (MD21) model, served by Retail::LocalSource; set in Initialize, read where
     // asking the source each frame would cost (its batches' shaders and texture matrices follow retail).
     bool m_sxcRetail = false;
+    // Not in the original: SXC. Whether a batch's alpha takes its first texture's weight (the stock's transparency). Not for a
+    // retail batch with a weight per texture (flag 0x40: the crossfades', the _Wgt combiners'), whose weights go to the shader
+    // (SetupRetailTextures), as Cataclysm skips it there: the Maelstrom's crossfading water faded to a tenth with its first
+    // texture's turn (Seyri 2026-11-30). 3.3.5 models keep the stock's.
+    bool SxcAlphaTakesWeight(const M2Batch* batch) const {
+        return batch->m_textureCount && !(m_sxcRetail && (batch->m_flags & 0x40));
+    }
 
     static void LoadFailedCallback(void* param);
     static void LoadSucceededCallback(void* param);
@@ -163,8 +170,8 @@ void M2RetailBatchShaders(const M2Batch* batch, const char** vertex, const char*
 // one's by retail's decode (Retail::RetailUnpackedShaders, CM2Shared::GetEffect). `cataFiles` as above.
 void M2RetailShaders(const M2Batch* batch, const char** vertex, const char** pixel, bool* cataFiles = nullptr);
 // Not in the original: SXC. Retail's own shader names for a retail model's batch (never a stand-in or a deployment fallback:
-// our model shader draws them itself; SXC::ModelShader). False where retail's can't be drawn (too few textures, unknown or
-// unavailable rows).
+// our model shader draws them itself; SXC::ModelShader, whose Decode says which it covers). False where retail's aren't known
+// (too few textures, unknown rows).
 bool M2RetailOwnShaders(const M2Batch* batch, const char** vertex, const char** pixel);
 #endif
 

@@ -11,13 +11,13 @@ namespace SXC::ModelShader {
     // The setting Model/OurShader (off until our shader matches the look of the translated ones).
     bool OurShader();
 
-    // A batch as our shader takes it: retail's pixel combiner (wowdev's list: 0 Opaque, 1 Mod, ... 29 Opaque_Alpha), each
-    // texture stage's coordinates (kSource*), whether the vertex shader fades by the view's angle (Diffuse_EdgeFade_*) and
-    // the material's fade (EDGF; x, y, z).
+    // A batch as our shader takes it: retail's pixel combiner (wowdev's list: 0 Opaque, 1 Mod, ... 29 Opaque_Alpha, 34 Illum,
+    // 35 Mod_Mod_Mod_Const), each texture stage's coordinates (kSource*; four for the masked crossfade), whether the vertex
+    // shader fades by the view's angle (Diffuse_EdgeFade_*) and the material's fade (EDGF; x, y, z).
     enum Source : uint32_t { kSourceT1 = 0, kSourceT2 = 1, kSourceEnv = 2, kSourceNone = 3 };
     struct Batch {
         uint32_t combiner = 0;
-        uint32_t sources[3] = { kSourceNone, kSourceNone, kSourceNone };
+        uint32_t sources[4] = { kSourceNone, kSourceNone, kSourceNone, kSourceNone };
         bool edgeFade = false;
         float edge[3] = { 0.72f, 0.385f, 1.22f };
         // Retail's depth-based opacity: a depth-fade row (Combiners_Mod_Depth, _Mod_Mod_Depth: decoded as Mod, Mod_Mod with
@@ -38,8 +38,8 @@ namespace SXC::ModelShader {
     int DepthDebug();
 
     // Retail's shader names (Retail::RetailPackedShader, RetailUnpackedShaders) as our shader's batch; false where our shader
-    // doesn't draw that combination yet (it stays with the translated records): crossfades, guild, Illum, the depth fade,
-    // the combiners with a constant from the draw (15, 25, 35), Color_ vertex shaders.
+    // doesn't draw that combination yet (it stays with the translated records or the stand-in): guild, Color_ and CDiffuse_
+    // vertex shaders.
     bool Decode(const char* vertex, const char* pixel, Batch& out);
 
     // Around one draw of a retail batch our shader covers.

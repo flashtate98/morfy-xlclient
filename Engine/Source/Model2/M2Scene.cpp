@@ -693,7 +693,7 @@ M2HitRec* CM2Scene::HitTestGeometry(const CM2Model* model, uint32_t pass, const 
             alpha *= model->m_colors[batch->m_colorIndex].m_alphaTrack.m_currentValue;
         }
 
-        if (batch->m_textureCount) {
+        if (model->m_shared->SxcAlphaTakesWeight(batch)) {  // SXC: not a retail batch's per-texture weights (flag 0x40)
             alpha *= model->m_textureWeights[data->m_textureWeightCombos[batch->m_textureWeightComboIndex]].m_currentValue;
         }
 
@@ -1946,7 +1946,7 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
                 alpha *= model->m_colors[batch->m_colorIndex].m_alphaTrack.m_currentValue;
             }
 
-            if (batch->m_textureCount) {
+            if (model->m_shared->SxcAlphaTakesWeight(batch)) {  // SXC: not a retail batch's per-texture weights (flag 0x40)
                 alpha *= model->m_textureWeights[data->m_textureWeightCombos[batch->m_textureWeightComboIndex]].m_currentValue;
             }
 

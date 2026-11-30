@@ -16,7 +16,7 @@
 // z), x, y, z the material's EDGF in the push block's first column.
 
 layout(constant_id = 0) const int  kCombiner   = 0;
-layout(constant_id = 1) const int  kSources    = 63;    // the three stages' coordinates, 2 bits each: 0 T1, 1 T2, 2 Env, 3 none
+layout(constant_id = 1) const int  kSources    = 255;   // the four stages' coordinates, 2 bits each: 0 T1, 1 T2, 2 Env, 3 none
 layout(constant_id = 2) const bool kEdgeFade   = false;
 layout(constant_id = 3) const int  kBones      = 0;     // 0 the c31 matrix, 1 one bone, 2 four weights
 layout(constant_id = 4) const bool kLit        = false;
@@ -40,6 +40,7 @@ layout(location = 7) out vec4 outShadow0;  // the cascades' coordinates (w: the 
 layout(location = 8) out vec4 outShadow1;
 layout(location = 9) out vec4 outShadow2;
 layout(location = 10) out float outFog;    // 1 clear, 0 all fog
+layout(location = 11) out vec2 outTex3;    // the fourth stage (the masked crossfade's mask)
 
 layout(std140, set = 1, binding = 0) uniform Regs {
     vec4 p[16];
@@ -107,6 +108,7 @@ void main()
     outTex0 = Coordinates(0, sphere);
     outTex1 = Coordinates(1, sphere);
     outTex2 = Coordinates(2, sphere);
+    outTex3 = Coordinates(3, sphere);
 
     // Retail's edge fade.
     outEdge = 1.0;

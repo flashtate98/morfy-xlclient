@@ -104,19 +104,23 @@ namespace gxvk::vk::pipelines
     // material, cut below pixel c2.w, the [Models] AlphaKeyRetail threshold).
     namespace model
     {
-        constexpr uint32_t kCombinerMask = 0x1Fu, kSourceShift = 5, kEdgeFade = 1u << 11, kBonesShift = 12, kLit = 1u << 14;
-        constexpr uint32_t kLightsShift = 15, kShadowShift = 18, kAlphaTest = 1u << 20;
+        // Bits 0-5 the combiner (SXC::ModelShader's index, 0-63), 6-13 the four texture stages' coordinates (2 bits each:
+        // 0 T1, 1 T2, 2 Env, 3 none), 14 the edge fade, 15-16 the bones, 17 lit, 18-20 the stock local lights, 21-22 the
+        // shadow mode, 23 the alpha test.
+        constexpr uint32_t kCombinerMask = 0x3Fu, kSourceShift = 6, kSourceMask = 0xFFu, kEdgeFade = 1u << 14, kBonesShift = 15;
+        constexpr uint32_t kLit = 1u << 17, kLightsShift = 18, kShadowShift = 21, kAlphaTest = 1u << 23;
         inline uint32_t Combiner(uint32_t o) { return o & kCombinerMask; }
+        inline uint32_t Sources(uint32_t o) { return (o >> kSourceShift) & kSourceMask; }
         inline uint32_t Source(uint32_t o, uint32_t stage) { return (o >> (kSourceShift + 2u * stage)) & 3u; }
         inline uint32_t Bones(uint32_t o) { return (o >> kBonesShift) & 3u; }
         inline uint32_t Lights(uint32_t o) { return (o >> kLightsShift) & 7u; }
         inline uint32_t ShadowMode(uint32_t o) { return (o >> kShadowShift) & 3u; }
-        /// The samplers the pixel module declares: the batch's textures (0, 1, 2) and the stock shadow cascades (4; 4-7 in
-        /// modes 2 and 3).
+        /// The samplers the pixel module declares: the batch's textures (0-3; 3 the masked crossfade's mask) and the stock
+        /// shadow cascades (4; 4-7 in modes 2 and 3).
         inline uint32_t SamplerMask(uint32_t o)
         {
             const uint32_t mode = ShadowMode(o);
-            return 0x7u | (mode >= 1 ? 1u << 4 : 0u) | (mode >= 2 ? 0xEu << 4 : 0u);
+            return 0xFu | (mode >= 1 ? 1u << 4 : 0u) | (mode >= 2 ? 0xEu << 4 : 0u);
         }
     }
 

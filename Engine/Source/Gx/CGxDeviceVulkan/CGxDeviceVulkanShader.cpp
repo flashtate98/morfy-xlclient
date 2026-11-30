@@ -29,6 +29,7 @@
 #include "SXC/Lights/Lights.h"
 #include "SXC/Wmo/Wmo.h"  // SXC: our WMO shader's seam
 #include "SXC/ModelShader/ModelShader.h"  // SXC: our model shader's seam
+#include "SXC/ModelShader/ParticleShader.h"  // SXC: our particle shader's seam
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/SceneDepth.hpp"  // SXC: the depth-faded models' scene depth
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame.hpp"  // SXC:
 
@@ -453,6 +454,36 @@ uint32_t CGxDeviceVulkan::IShaderPrograms(pipelines::Draw& draw) {
     draw.fragmentRecord = nullptr;
     draw.vertexRows = pipelines::kVertexRowsSmall;
     draw.lightsSurface = SXC::Lights::DrawSurface();  // SXC: inside / outside / any; a portrait's models get none of the world's lights
+
+    // SXC: our particle shader (Shaders/Particle.vert, Particle.frag; kb: modern-model-shaders, Particles) for a retail
+    // emitter CM2SceneRender::DrawParticle announces, whatever the stock particle effect bound: the vertices (PNCT2) are in
+    // view space; it reads the projection (c2-c5), the fog (c30), the stock model light (c10-c12, c28 / c29) and the pixel
+    // fog colour (p2), the render state's alpha reference (misc.x). colorMult in the push block's first column.
+    SXC::ParticleShader::Batch particleBatch;
+    if (SXC::ParticleShader::Drawing(particleBatch)) {
+        namespace particle = pipelines::particle;
+        draw.vertex = pipelines::VertexProgram::Particle;
+        draw.fragment = pipelines::FragmentProgram::Particle;
+        draw.modelOptions = (particleBatch.program & particle::kProgramMask) | ((particleBatch.bits & 3u) << particle::kBitsShift) |
+                            (particleBatch.lit ? particle::kLit : 0u);
+        draw.xform[0] = particleBatch.colorMult;
+        draw.xform[1] = particleBatch.alphaMult;
+        draw.xform[2] = 0.0f;
+        draw.xform[3] = 0.0f;
+        draw.xform[4] = particleBatch.normal[0];   // a lit particle's normal (view space), the second column
+        draw.xform[5] = particleBatch.normal[1];
+        draw.xform[6] = particleBatch.normal[2];
+        draw.xform[7] = 0.0f;
+        draw.vertexRows = pipelines::kVertexRowsLarge;
+        uint32_t used = s_vertexRowsWritten < 256 ? s_vertexRowsWritten : 256;
+        draw.vertexRowsUsed = used < draw.vertexRows ? used : draw.vertexRows;
+
+        char key[48];
+        SStrPrintf(key, sizeof(key), "gxvk-particle %u", draw.modelOptions);
+        SXC::LogOnce(key, "vulkan: our particle shader: program %u, bits %u, %s (options 0x%x)", particleBatch.program, particleBatch.bits,
+                     particleBatch.lit ? "lit" : "unlit", draw.modelOptions);
+        return 0x7u;
+    }
 
     if (!vsTranslated && !psTranslated) {
         if (vs) {

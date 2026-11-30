@@ -258,6 +258,8 @@ namespace gxvk::vk::pipelines
             samplerMask = wmo::SamplerMask(draw.wmoOptions);  // SXC: what our WMO pixel module declares
         else if (draw.fragment == FragmentProgram::Model || draw.fragment == FragmentProgram::ModelDepth)
             samplerMask = model::SamplerMask(draw.modelOptions);  // SXC: what our model pixel module declares
+        else if (draw.fragment == FragmentProgram::Particle)
+            samplerMask = 0x7u;   // SXC: our particle pixel module: the emitter's three textures
         else if (draw.fragment == FragmentProgram::FixedFunction || draw.fragment == FragmentProgram::FixedFunctionTranslated
                  || draw.fragment == FragmentProgram::Decal)
             samplerMask = 3u;
@@ -314,7 +316,7 @@ namespace gxvk::vk::pipelines
         k.plantStream     = draw.plantStream >= 0 ? static_cast<uint32_t>(draw.plantStream) + 1u : 0u;
         k.copyStream      = draw.copyStream >= 0 ? static_cast<uint32_t>(draw.copyStream) + 1u : 0u;
         k.wmoOptions      = draw.vertex == VertexProgram::Wmo || draw.vertex == VertexProgram::WmoWindow ? draw.wmoOptions : 0u;   // SXC: our WMO shader
-        k.modelOptions    = draw.vertex == VertexProgram::Model ? draw.modelOptions : 0u;   // SXC: our model shader
+        k.modelOptions    = draw.vertex == VertexProgram::Model || draw.vertex == VertexProgram::Particle ? draw.modelOptions : 0u;   // SXC: our model and particle shaders
 
         const Entry* entry = Lookup(k);
         if (!entry || entry->pipeline == VK_NULL_HANDLE)

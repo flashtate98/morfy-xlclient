@@ -2056,7 +2056,7 @@ int32_t CM2Shared::Initialize() {
     }
 
 #if defined(WOWDECOMP_RETAIL_MODELS)
-    // Not in the original: SXC, a retail model's EXP2 records (see m_sxcParticles).
+    // Not in the original: SXC, a retail model's emitters' own data (see m_sxcParticles).
     this->m_sxcRetail = IsRetailModel(this->m_fileName);
     this->m_sxcParticles.clear();
     std::vector<Retail::ParticleExtra> extras;
@@ -2069,6 +2069,13 @@ int32_t CM2Shared::Initialize() {
             SxcParticleExtra& out = this->m_sxcParticles[i];
             out.colorMult = extra.colorMult;
             out.alphaMult = extra.alphaMult;
+            out.flags = extra.flags;
+            std::memcpy(out.textures, extra.textures, sizeof(out.textures));
+            std::memcpy(out.texScale, extra.texScale, sizeof(out.texScale));
+            std::memcpy(out.scrollMid, extra.scrollMid, sizeof(out.scrollMid));
+            std::memcpy(out.scrollRange, extra.scrollRange, sizeof(out.scrollRange));
+            out.gravityVector = extra.gravityVector;
+            std::memcpy(out.gravityDir, extra.gravityDir, sizeof(out.gravityDir));
             const size_t keys = extra.cutoffTimes.size();
 
             if (keys && keys == extra.cutoffValues.size()) {

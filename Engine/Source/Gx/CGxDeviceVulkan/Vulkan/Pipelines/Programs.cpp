@@ -135,6 +135,10 @@ namespace gxvk::vk::pipelines::detail
             || !CreateModule(kModelFrag, sizeof kModelFrag, s.frag[static_cast<uint32_t>(FragmentProgram::Model)], "Model.frag")
             || !CreateModule(kModelFragDepth, sizeof kModelFragDepth, s.frag[static_cast<uint32_t>(FragmentProgram::ModelDepth)], "Model.frag (depth)"))
             return false;
+        // Our particle shader for retail emitters (kb: modern-model-shaders, Particles).
+        if (!CreateModule(kParticleVert, sizeof kParticleVert, s.vert[static_cast<uint32_t>(VertexProgram::Particle)], "Particle.vert")
+            || !CreateModule(kParticleFrag, sizeof kParticleFrag, s.frag[static_cast<uint32_t>(FragmentProgram::Particle)], "Particle.frag"))
+            return false;
         // The liquid windows (10, 14), replayed after the water's scene copy (Vulkan/WmoWindows).
         if (!CreateModule(kWmoVertWindow, sizeof kWmoVertWindow, s.vert[static_cast<uint32_t>(VertexProgram::WmoWindow)], "Wmo.vert (window)")
             || !CreateModule(kWmoWindowFrag, sizeof kWmoWindowFrag, s.frag[static_cast<uint32_t>(FragmentProgram::WmoWindow)], "WmoWindow.frag")
@@ -196,10 +200,19 @@ namespace gxvk::vk::pipelines::detail
         return Specialize(storage, values, 8);
     }
 
+    // SXC: our particle shader's constants, the same for both stages: 0 the program, 1 its bits, 2 lit.
+    const VkSpecializationInfo* ParticleSpecialization(const Key& k, TerrainSpecialization& storage)
+    {
+        const uint32_t o = k.modelOptions;
+        const uint32_t values[3] = { o & particle::kProgramMask, (o >> particle::kBitsShift) & 3u, (o & particle::kLit) ? 1u : 0u };
+        return Specialize(storage, values, 3);
+    }
+
     const VkSpecializationInfo* VertexSpecialization(const Key& k, TerrainSpecialization& storage)
     {
         if (k.vertex == static_cast<uint32_t>(VertexProgram::Wmo) || k.vertex == static_cast<uint32_t>(VertexProgram::WmoWindow)) return WmoSpecialization(k, storage);
         if (k.vertex == static_cast<uint32_t>(VertexProgram::Model)) return ModelSpecialization(k, storage);
+        if (k.vertex == static_cast<uint32_t>(VertexProgram::Particle)) return ParticleSpecialization(k, storage);
         if (k.vertex != static_cast<uint32_t>(VertexProgram::Terrain)) return nullptr;
         const uint32_t o = k.terrainVertex;
         const uint32_t values[8] = {
@@ -230,6 +243,7 @@ namespace gxvk::vk::pipelines::detail
         if (k.fragment == static_cast<uint32_t>(FragmentProgram::Wmo)) return WmoSpecialization(k, storage);
         if (k.fragment == static_cast<uint32_t>(FragmentProgram::Model) || k.fragment == static_cast<uint32_t>(FragmentProgram::ModelDepth))
             return ModelSpecialization(k, storage);
+        if (k.fragment == static_cast<uint32_t>(FragmentProgram::Particle)) return ParticleSpecialization(k, storage);
         if (k.fragment != static_cast<uint32_t>(FragmentProgram::Terrain)) return nullptr;
         // 3: the underlay of a raised chunk (its pixels don't write the covers' surface grid); 4: a second
         // view's copy (Vulkan/View.cpp: nor do its, they aren't the screen's).

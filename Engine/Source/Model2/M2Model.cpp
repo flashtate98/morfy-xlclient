@@ -7466,12 +7466,24 @@ int32_t CM2Model::InitializeLoaded() {
                 emitter->m_flags |= 0x800000;
             }
 
-            // Not in the original: SXC, a retail emitter's EXP2 record (CM2Shared::m_sxcParticles).
-            if (i < this->m_shared->m_sxcParticles.size()) {
-                const CM2Shared::SxcParticleExtra& extra = this->m_shared->m_sxcParticles[i];
+            // Not in the original: SXC, a retail emitter's own data and EXP2 record (CM2Shared::m_sxcParticles; its textures
+            // below, after SetMaterial).
+            const CM2Shared::SxcParticleExtra* sxcExtra = i < this->m_shared->m_sxcParticles.size() ? &this->m_shared->m_sxcParticles[i] : nullptr;
+
+            if (sxcExtra) {
+                const CM2Shared::SxcParticleExtra& extra = *sxcExtra;
                 emitter->m_sxcColorMult = extra.colorMult;
                 emitter->m_sxcAlphaMult = extra.alphaMult;
                 emitter->m_sxcAlphaCutoff = extra.cutoff.empty() ? nullptr : reinterpret_cast<const M2PartTrack<fixed16>*>(extra.cutoff.data());
+                CParticleEmitter2::SxcRetail& retail = emitter->m_sxcRetail;
+                retail.retail = true;
+                retail.multi = (extra.flags & 0x10000000) != 0;
+                retail.flags = extra.flags;
+                std::memcpy(retail.texScale, extra.texScale, sizeof(retail.texScale));
+                std::memcpy(retail.scrollMid, extra.scrollMid, sizeof(retail.scrollMid));
+                std::memcpy(retail.scrollRange, extra.scrollRange, sizeof(retail.scrollRange));
+                retail.gravityVector = extra.gravityVector;
+                std::memcpy(retail.gravityDir, extra.gravityDir, sizeof(retail.gravityDir));
             }
 
             emitter->SetParticleStyle(flags & 0x20000, flags & 0x40000, particleData->m_tailLength, flags & 0x400);
@@ -7543,9 +7555,20 @@ int32_t CM2Model::InitializeLoaded() {
 
             emitter->SetMaterial(material, this->m_shared->m_textures[particleData->m_textureIndex]);
 
-            // Not in the original: FlashWOW. A Retail multi-texture emitter's second layer (RetailModel's LegacyParticles).
-            if ((particleData->unused_002C & 0x8000) && (particleData->unused_002C & 0x7fff) < this->m_shared->m_data->m_textures.m_count) {
-                emitter->SetTexture2(this->m_shared->m_textures[particleData->unused_002C & 0x7fff]);
+            // Not in the original: FlashWOW, then SXC. A retail multi-texture emitter's second and third textures
+            // (Retail::LegacyParticles keeps all three in the emitter's extra): our particle shader samples both; the stock
+            // path (the setting off) the second alone, over the first, as FlashWOW's did.
+            if (sxcExtra && emitter->m_sxcRetail.multi) {
+                const uint32_t count = this->m_shared->m_data->m_textures.m_count;
+                const uint16_t second = sxcExtra->textures[1], third = sxcExtra->textures[2];
+
+                if (second < count) {
+                    emitter->SetTexture2(this->m_shared->m_textures[second]);
+                }
+
+                if (third < count) {
+                    emitter->SetTexture3(this->m_shared->m_textures[third]);
+                }
             }
             emitter->m_params.m_colorTrack = &particleData->m_colorTrack;
             emitter->m_params.m_scaleTrack = &particleData->m_scaleTrack;

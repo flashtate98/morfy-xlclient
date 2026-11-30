@@ -74,7 +74,8 @@ class CM2Shared {
     /* 019C */ uint32_t m_lastUsedTime;
     /* 01A0 */ TSLink<CM2Shared> m_updateLink;
 
-    // Not in the original: SXC. A retail model's EXP2 records, one per particle emitter, read once in Initialize
+    // Not in the original: SXC. A retail model's emitters' own data (Retail::ParticleExtra: EXP2, the flags, three
+    // textures, their UV scale and scroll, sideways gravity), one per particle emitter, read once in Initialize
     // (Retail::LocalSource::ParticleExtras) and handed to the emitters in CM2Model::InitializeLoaded. `cutoff` holds
     // the alphaCutoff curve as an M2PartTrack<fixed16> with its keys right behind it (M2Array offsets are
     // self-relative), empty where the emitter has none.
@@ -82,6 +83,13 @@ class CM2Shared {
         float colorMult = 1.0f;
         float alphaMult = 1.0f;
         std::vector<uint8_t> cutoff;
+        uint32_t flags = 0;
+        uint16_t textures[3] = { 0, 0, 0 };
+        float texScale[2] = { 1.0f, 1.0f };
+        float scrollMid[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+        float scrollRange[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+        bool gravityVector = false;
+        float gravityDir[3] = { 0.0f, 0.0f, -1.0f };
     };
     std::vector<SxcParticleExtra> m_sxcParticles;
     // Not in the original: SXC. A retail model's edge fade per material (EDGF: x, y, z; Retail::EdgeFade), read once in

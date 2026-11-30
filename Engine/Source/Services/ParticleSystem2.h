@@ -31,6 +31,11 @@ class CParticle2 {
     /* 0010 */ C3Vector m_velocity;
     /* 001C */ fixed16 m_lifeSeed;
     /* 001E */ uint16_t m_randomSeed;
+
+    // Not in the original: SXC. A retail multi-texture particle's second and third textures' UV offset and speed
+    // (CParticleEmitter2::m_sxcRetail; the offset runs on by the speed and wraps at 1).
+    float m_sxcTexPos[2][2];
+    float m_sxcTexVel[2][2];
 };
 
 class CParticle2_Model : public CParticle2 {
@@ -98,6 +103,9 @@ class CParticleEmitter2 {
         /* 0020 */ uint32_t m_count;
         uint8_t* m_texCoord1 = nullptr;       // FlashWOW: the second layer's coordinates, when the format has them
         uint32_t m_texCoord1Stride = 0;
+        // SXC: a retail emitter our particle shader draws (PNCT2): texcoord1 the second texture's coordinates, the
+        // normal the third's and the particle's alpha cutoff (CParticleEmitter2::m_sxcRetail).
+        bool m_sxcLayers = false;
     };
 
     struct SimpleKey {
@@ -303,6 +311,26 @@ class CParticleEmitter2 {
     float m_sxcColorMult = 1.0f;
     float m_sxcAlphaMult = 1.0f;
     const M2PartTrack<fixed16>* m_sxcAlphaCutoff = nullptr;
+
+    // Not in the original: SXC. A retail emitter's own data (CM2Shared::SxcParticleExtra; kb: modern-model-shaders,
+    // Particles), set in CM2Model::InitializeLoaded (`retail`). `shader`: our particle shader draws it now (set by
+    // CM2SceneRender::DrawParticle from the setting: retail's particle programs, the third texture, the UV scroll,
+    // colorMult past 1 and the alpha cutoff in the shader; the vertex colour then carries no colorMult). `gravityVector`:
+    // the gravity track is a magnitude along `gravityDir` (sideways gravity) instead of 3.3.5's downward float.
+    struct SxcRetail {
+        bool retail = false;
+        bool shader = false;
+        bool multi = false;
+        uint32_t flags = 0;
+        float texScale[2] = { 1.0f, 1.0f };
+        float scrollMid[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+        float scrollRange[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+        bool gravityVector = false;
+        float gravityDir[3] = { 0.0f, 0.0f, -1.0f };
+    };
+    SxcRetail m_sxcRetail;
+    CTexture* m_texture3 = nullptr;   // SXC: a retail multi-texture emitter's third texture (m_texture2 its second)
+    void SetTexture3(CTexture* texture);
 };
 
 class CPlaneParticleEmitter : public CParticleEmitter2 {

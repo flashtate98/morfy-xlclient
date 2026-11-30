@@ -29,15 +29,32 @@ struct AnimationLayout {
 // AFSA skeleton attachments. Legacy flat files use one span for all three.
 bool InspectAnimation(const uint8_t* bytes, size_t size, AnimationLayout& layout, std::string& error);
 
-// One emitter's EXP2 record (M2ExtendedParticle, 28 bytes): zSource (replaces the emitter's own zSource track,
-// where retail's exporter leaves 255), colorMult, alphaMult, and alphaCutoff, a fixed16 curve over the particle's
-// life (M2PartTrack: times and values, both fixed16).
+// One retail emitter's own data, past what the legacy layout carries (LegacyParticles fills one per emitter; kb:
+// modern-model-shaders, Particles):
+//   - its EXP2 record (M2ExtendedParticle, 28 bytes), where the model has one (`exp2`): zSource (replaces the emitter's
+//     own zSource track, where retail's exporter leaves 255), colorMult, alphaMult, and alphaCutoff, a fixed16 curve over
+//     the particle's life (M2PartTrack: times and values, both fixed16);
+//   - the emitter's own flags (the legacy copy keeps the low 23 bits), its three textures (flag 0x10000000 packs three
+//     5-bit indices), the second and third textures' UV scale (multiTexScale, the bytes 3.3.5 read as particleType /
+//     headOrTail: 5.5 fixed point) and UV speed (multiTexScrollMid / Range, fp 6.9 vectors: mid + range x a random -1..1
+//     per particle);
+//   - compressed gravity pointing sideways (`gravityVector`): its direction from the first key, the track then holding
+//     the magnitude along it (the legacy float is vertical only).
 struct ParticleExtra {
+    bool exp2 = false;
     float zSource = 0.0f;
     float colorMult = 1.0f;
     float alphaMult = 1.0f;
     std::vector<int16_t> cutoffTimes;
     std::vector<int16_t> cutoffValues;
+
+    uint32_t flags = 0;
+    uint16_t textures[3] = { 0, 0, 0 };
+    float texScale[2] = { 1.0f, 1.0f };
+    float scrollMid[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+    float scrollRange[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+    bool gravityVector = false;
+    float gravityDir[3] = { 0.0f, 0.0f, -1.0f };
 };
 
 // One material's edge fade (EDGF, 24 bytes an entry): the EdgeFade vertex shaders' visibility = pow(saturate((min(|N.V|, 1)
@@ -61,7 +78,7 @@ struct ModelFiles {
     std::vector<uint32_t> skins;
     std::vector<uint32_t> textures;
     std::vector<AnimationFile> animations;
-    std::vector<ParticleExtra> particles;   // EXP2, one per emitter; empty without the chunk
+    std::vector<ParticleExtra> particles;   // one per emitter once prepared (LegacyParticles); from Parse, EXP2's alone
     std::vector<EdgeFade> edgeFades;        // EDGF, by material; empty without the chunk
     std::vector<DepthOpacity> depthOpacities;   // DBOC, by material; empty without the chunk
 };

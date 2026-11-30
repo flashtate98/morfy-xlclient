@@ -31,6 +31,7 @@
 #endif
 #include "SXC/Settings/Settings.h"  // SXC: [Models] AlphaKeyRetail
 #include "SXC/ModelShader/ModelShader.h"  // SXC: our model shader (kb: model-uber-shader)
+#include "SXC/ModelShader/ParticleShader.h"  // SXC: our particle shader (kb: modern-model-shaders, Particles)
 #include "WarcraftXL/Seams.h"
 
 namespace {
@@ -1067,7 +1068,8 @@ uint32_t CM2SceneRender::DrawBatchedParticle(uint32_t index, M2Element* elements
 
         uint32_t otherIndices = otherLive * otherEmitter->m_indicesPerParticle;
 
-        if (otherEmitter->m_params.m_materialBlend != materialBlend || otherEmitter->m_texture2) {   // FlashWOW: two layers draw alone
+        // FlashWOW: two layers draw alone; SXC: so do retail emitters (our particle shader's own path, DrawParticle).
+        if (otherEmitter->m_params.m_materialBlend != materialBlend || otherEmitter->m_texture2 || otherEmitter->m_sxcRetail.retail) {
             break;
         }
 
@@ -1167,6 +1169,65 @@ uint32_t CM2SceneRender::DrawParticle(uint32_t index, M2Element* elements, uint3
     this->m_prevMaterial = nullptr;
 
     if (FxHidden(emitter->m_texture, emitter->m_texture2)) {   // Not in the original: FlashWOW WOW_FX_HIDE
+        return 0;
+    }
+
+    // Not in the original: SXC, our particle shader for a retail emitter (SXC::ParticleShader; kb: modern-model-shaders,
+    // Particles): all three textures (slots 0-2), the particle program and colorMult announced to the device, the
+    // vertices in PNCT2 (CParticleEmitter2::RenderParticles). Drawn alone, never batched.
+    emitter->m_sxcRetail.shader = emitter->m_sxcRetail.retail && CShaderEffect::s_enableShaders && SXC::ParticleShader::OurShader();
+
+    if (emitter->m_sxcRetail.shader) {
+        // TODO(modern-model-shaders): refraction (flag 0x100000 without multi-texture; retail's Particle_Refraction): its
+        // texture is a distortion map (bubble_soft_distortion) that bends the scene behind, not a colour; drawn as one it
+        // made the Kul Tiras drips' blue spheres (Seyri 2026-11-30). Not drawn until we refract with the scene's copy, as
+        // WebWowViewerCpp's stand-in discards it. 34 emitters in Seyri's export.
+        if ((emitter->m_sxcRetail.flags & 0x100000) && !emitter->m_sxcRetail.multi) {
+            return 0;
+        }
+
+        CGxTex* first = TextureGetGxTex(emitter->m_texture, 0, nullptr);
+
+        if (!first) {
+            return 0;
+        }
+
+        CGxTex* second = emitter->m_texture2 ? TextureGetGxTex(emitter->m_texture2, 0, nullptr) : nullptr;
+        CGxTex* third = emitter->m_texture3 ? TextureGetGxTex(emitter->m_texture3, 0, nullptr) : nullptr;
+        const bool lit = (emitter->m_params.m_materialFlags & 1) != 0;
+        CShaderEffect* effect = lit ? this->m_particleEffect : this->m_particleUnlitEffect;
+        g_theGxDevicePtr->RsSet(GxRs_Texture0, first);
+        g_theGxDevicePtr->RsSet(GxRs_Texture1, second ? second : first);
+        g_theGxDevicePtr->RsSet(GxRs_Texture2, third ? third : first);
+        effect->SetCurrent();
+        this->SetupLighting();
+        this->SetupMaterial();
+        this->SetupBillboardView(*reinterpret_cast<const C3Vector*>(&this->m_scene->m_viewInv.d0));
+
+        SXC::ParticleShader::Batch batch;
+        const uint32_t flags = emitter->m_sxcRetail.flags;
+        batch.program = emitter->m_sxcRetail.multi ? SXC::ParticleShader::kMultiTexture : SXC::ParticleShader::kMod;
+        batch.bits = ((flags & 0x40000000) ? SXC::ParticleShader::kThreeColours : 0u) | ((flags & 0x20000000) ? SXC::ParticleShader::kAlphaX4 : 0u);
+        batch.lit = lit;
+        batch.colorMult = emitter->m_sxcColorMult;
+        batch.alphaMult = 1.0f;
+        // The stock lit records' normal: the view's third row, as CParticleEmitter2::RenderParticlesPrep takes it.
+        const CGxMatrixStack& viewStack = g_theGxDevicePtr->m_xforms[GxXform_View];
+        const C44Matrix& view = viewStack.m_mtx[viewStack.m_level];
+        batch.normal[0] = view.c0;
+        batch.normal[1] = view.c1;
+        batch.normal[2] = view.c2;
+        SXC::ParticleShader::BeginDraw(batch);
+        emitter->Render(static_cast<const C44Matrix*>(this->m_curModel->m_frameOfReference), nullptr, 1);
+        SXC::ParticleShader::EndDraw();
+        g_theGxDevicePtr->XformSetView(s_identity);
+        GxRsSet(GxRs_Texture1, nullptr);
+        GxRsSet(GxRs_Texture2, nullptr);
+
+        CGxMatrixStack& world = g_theGxDevicePtr->m_xforms[GxXform_World];
+        world.m_dirty = 1;
+        world.m_flags[world.m_level] &= ~CGxMatrixStack::F_Identity;
+        world.m_mtx[world.m_level] = s_identity;
         return 0;
     }
 

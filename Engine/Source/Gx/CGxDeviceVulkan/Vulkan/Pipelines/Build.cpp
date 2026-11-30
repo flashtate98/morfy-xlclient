@@ -282,6 +282,21 @@ namespace
                 AddAttribute(k, in, 7, kAttribBlendIndices, VK_FORMAT_R32G32_SFLOAT, kConstantTexcoordOffset);
                 return true;
 
+            // SXC: our particle shader (Shaders/Particle.vert) reads position0, normal0 (the third texture's coordinates and
+            // the alpha cutoff), color0, texcoord0 and texcoord1: PNCT2 (CParticleEmitter2::RenderParticles).
+            case VertexProgram::Particle:
+                if (!(k.attribMask & (1u << kAttribNormal)) || !(k.attribMask & (1u << kAttribTexCoord1)))
+                {
+                    why = "the particle vertex isn't PNCT2";
+                    return false;
+                }
+                AddAttribute(k, in, 0, kAttribPosition, VK_FORMAT_R32G32B32_SFLOAT, 0);
+                AddAttribute(k, in, 1, kAttribNormal, VK_FORMAT_R32G32B32_SFLOAT, 0);
+                AddAttribute(k, in, 2, kAttribColor0, VK_FORMAT_B8G8R8A8_UNORM, kConstantColourOffset);
+                AddAttribute(k, in, 4, kAttribTexCoord0, VK_FORMAT_R32G32_SFLOAT, kConstantTexcoordOffset);
+                AddAttribute(k, in, 5, kAttribTexCoord1, VK_FORMAT_R32G32_SFLOAT, kConstantTexcoordOffset);
+                return true;
+
             case VertexProgram::Translated:
             {
                 const manifest::Record* r = manifest::At(k.vertexRecord);
@@ -415,6 +430,13 @@ namespace
             return false;
         }
         if (v == VertexProgram::Model) return true;
+        // SXC: and our particle shader's.
+        if ((v == VertexProgram::Particle) != (f == FragmentProgram::Particle))
+        {
+            why = "our particle shader is paired with another program";
+            return false;
+        }
+        if (v == VertexProgram::Particle) return true;
         // SXC: and the liquid windows' (Vulkan/WmoWindows).
         if ((v == VertexProgram::WmoWindow) != (f == FragmentProgram::WmoWindow || f == FragmentProgram::WmoGlass || f == FragmentProgram::WmoGlassFar))
         {
@@ -461,9 +483,9 @@ namespace
         if (const manifest::Record* r = manifest::At(record)) return manifest::FirstName(*r);
         // SXC: every program named, checked against the enums (the tables once stopped at Water and Model read past them,
         // a crash in the pipeline log, Seyri 2026-11-30).
-        static const char* kVertex[]   = { "FixedFunction", "Ui", "FixedFunctionSemantic", "Translated", "Terrain", "Decal", "Water", "Wmo", "WmoWindow", "Model" };
+        static const char* kVertex[]   = { "FixedFunction", "Ui", "FixedFunctionSemantic", "Translated", "Terrain", "Decal", "Water", "Wmo", "WmoWindow", "Model", "Particle" };
         static const char* kFragment[] = { "FixedFunction", "Ui", "Desaturate", "FixedFunctionTranslated", "Translated", "Terrain", "Decal", "Water",
-                                           "Wmo", "WmoWindow", "WmoGlass", "WmoGlassFar", "Model", "ModelDepth" };
+                                           "Wmo", "WmoWindow", "WmoGlass", "WmoGlassFar", "Model", "ModelDepth", "Particle" };
         static_assert(sizeof kVertex / sizeof *kVertex == static_cast<size_t>(VertexProgram::Count), "a vertex program without a name");
         static_assert(sizeof kFragment / sizeof *kFragment == static_cast<size_t>(FragmentProgram::Count), "a fragment program without a name");
         if (vertex) return program < kVertexPrograms ? kVertex[program] : "?";

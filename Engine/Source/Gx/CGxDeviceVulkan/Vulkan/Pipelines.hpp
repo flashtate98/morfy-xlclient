@@ -74,6 +74,7 @@ namespace gxvk::vk::pipelines
         Wmo           = 7,   // SXC: our WMO shader (kb: our-shaders)
         WmoWindow     = 8,   // SXC: the liquid windows (10, 14): Wmo.vert's WINDOW build (Vulkan/WmoWindows)
         Model         = 9,   // SXC: our model shader for retail models (kb: model-uber-shader)
+        Particle      = 10,  // SXC: our particle shader for retail emitters (kb: modern-model-shaders, Particles)
         Count
     };
 
@@ -93,6 +94,7 @@ namespace gxvk::vk::pipelines
         WmoGlassFar   = 11,  // SXC: ... the next window the view enters after leaving the first (GLASS and FAR)
         Model         = 12,  // SXC: our model shader for retail models (kb: model-uber-shader)
         ModelDepth    = 13,  // SXC: ... a depth-faded batch: Model.frag's DEPTH build, reading the scene's depth (Vulkan/SceneDepth)
+        Particle      = 14,  // SXC: our particle shader for retail emitters (kb: modern-model-shaders, Particles)
         Count
     };
 
@@ -122,6 +124,14 @@ namespace gxvk::vk::pipelines
             const uint32_t mode = ShadowMode(o);
             return 0xFu | (mode >= 1 ? 1u << 4 : 0u) | (mode >= 2 ? 0xEu << 4 : 0u);
         }
+    }
+
+    // SXC: our particle shader's options (Shaders/Particle.vert, Particle.frag; SXC::ParticleShader), in Draw::modelOptions:
+    // bit 0 the program (0 Particle_Mod, 1 multi-texture), 1-2 its bits (1 the third texture's colour and colour x4, 2 alpha
+    // x4), 3 lit.
+    namespace particle
+    {
+        constexpr uint32_t kProgramMask = 0x1u, kBitsShift = 1, kLit = 1u << 3;
     }
 
     // SXC: our WMO shader's options, packed (Shaders/Wmo.vert, Wmo.frag; kb: our-shaders). The same word

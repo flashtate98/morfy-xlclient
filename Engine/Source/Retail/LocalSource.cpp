@@ -813,6 +813,16 @@ bool LocalSource::EdgeFades(const char* name, std::vector<EdgeFade>& fades) {
     return !fades.empty();
 }
 
+bool LocalSource::DepthOpacities(const char* name, std::vector<DepthOpacity>& entries) {
+    entries.clear();
+    const auto key = Normalize(name);
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    const auto model = m_impl->models.find(key);
+    if (model == m_impl->models.end() || !model->second.first) return false;
+    entries = model->second.first->files.depthOpacities;
+    return !entries.empty();
+}
+
 LocalSource& Source() {
     static LocalSource source;
     return source;

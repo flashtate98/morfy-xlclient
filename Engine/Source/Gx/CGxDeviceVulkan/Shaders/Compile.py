@@ -105,6 +105,8 @@ OUTPUTS = [
     ("ModelSpirv.inc", [
         ("Model.vert", "kModelVert"),
         ("Model.frag", "kModelFrag"),
+        ("Model.frag", "kModelFragDepth", ["DEPTH=1"]),   # a depth-faded batch: reads the scene's depth (Vulkan/SceneDepth)
+        ("SceneDepth.comp", "kSceneDepthComp"),           # the scene's depth copied for it
     ]),
 ]
 

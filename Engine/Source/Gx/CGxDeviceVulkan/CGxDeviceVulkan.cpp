@@ -24,6 +24,7 @@
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Timings.hpp"  // SXC: the frame profiler's GPU times
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Water.hpp"  // SXC: our water
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Medium.hpp"  // SXC: the underwater medium
+#include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/SceneDepth.hpp"  // SXC: the models' depth-based opacity
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/WmoWindows.hpp"  // SXC: the liquid windows
 #include "SXC/Water/Medium.h"  // SXC: the underwater medium
 #include "Engine/Source/Gx/CGxPool.h"
@@ -893,6 +894,7 @@ void CGxDeviceVulkan::IDestroyVulkan() {
     gxvk::vk::grass::Shutdown();
     gxvk::vk::water::Shutdown();  // SXC:
     gxvk::vk::medium::Shutdown();  // SXC:
+    gxvk::vk::scenedepth::Shutdown();  // SXC: the models' depth-based opacity
     gxvk::vk::ripples::Shutdown();  // SXC:
     gxvk::vk::view::Shutdown();  // SXC:
     gxvk::vk::wmowindows::Shutdown();  // SXC: the liquid windows' glass targets

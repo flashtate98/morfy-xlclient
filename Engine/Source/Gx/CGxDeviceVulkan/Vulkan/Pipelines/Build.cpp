@@ -407,7 +407,7 @@ namespace
         }
         if (v == VertexProgram::Wmo) return true;
         // SXC: and our model shader's.
-        if ((v == VertexProgram::Model) != (f == FragmentProgram::Model))
+        if ((v == VertexProgram::Model) != (f == FragmentProgram::Model || f == FragmentProgram::ModelDepth))
         {
             why = "our model shader is paired with another program";
             return false;

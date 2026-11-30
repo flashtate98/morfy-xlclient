@@ -92,6 +92,15 @@ class CM2Shared {
     };
     std::vector<SxcEdgeFade> m_sxcEdgeFades;
     SxcEdgeFade SxcEdgeFadeOf(uint32_t material) const { return material < m_sxcEdgeFades.size() ? m_sxcEdgeFades[material] : SxcEdgeFade(); }
+    // Not in the original: SXC. A retail model's depth-based opacity per material (DBOC: scale, power; Retail::DepthOpacity),
+    // read once in Initialize; `on` where the model names the material. Our model shader fades those batches by the scene's
+    // depth behind them (SXC::ModelShader; kb: model-uber-shader).
+    struct SxcDepthOpacity {
+        bool on = false;
+        float scale = 0.0f, power = 1.0f;
+    };
+    std::vector<SxcDepthOpacity> m_sxcDepthOpacities;
+    SxcDepthOpacity SxcDepthOpacityOf(uint32_t material) const { return material < m_sxcDepthOpacities.size() ? m_sxcDepthOpacities[material] : SxcDepthOpacity(); }
     // Not in the original: SXC. A retail (MD21) model, served by Retail::LocalSource; set in Initialize, read where
     // asking the source each frame would cost (its batches' shaders and texture matrices follow retail).
     bool m_sxcRetail = false;

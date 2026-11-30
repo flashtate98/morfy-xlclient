@@ -48,6 +48,13 @@ struct EdgeFade {
     uint16_t material = 0;
 };
 
+// One material's depth-based opacity (DBOC, 16 bytes an entry) [believed, kb: model-uber-shader]: opacity x pow(saturate((the
+// scene's depth - the pixel's) x scale), power), retail's c_depthBasedOpacity. The fourth field is 0 in every file seen.
+struct DepthOpacity {
+    float scale = 0.6667f, power = 1.5f;
+    uint32_t material = 0;
+};
+
 struct ModelFiles {
     uint32_t version = 0;
     uint32_t skeleton = 0;
@@ -56,6 +63,7 @@ struct ModelFiles {
     std::vector<AnimationFile> animations;
     std::vector<ParticleExtra> particles;   // EXP2, one per emitter; empty without the chunk
     std::vector<EdgeFade> edgeFades;        // EDGF, by material; empty without the chunk
+    std::vector<DepthOpacity> depthOpacities;   // DBOC, by material; empty without the chunk
 };
 
 struct HelmetAnchor {

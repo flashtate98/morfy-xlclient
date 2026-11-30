@@ -20,7 +20,22 @@ namespace SXC::ModelShader {
         uint32_t sources[3] = { kSourceNone, kSourceNone, kSourceNone };
         bool edgeFade = false;
         float edge[3] = { 0.72f, 0.385f, 1.22f };
+        // Retail's depth-based opacity: a depth-fade row (Combiners_Mod_Depth, _Mod_Mod_Depth: decoded as Mod, Mod_Mod with
+        // `depthRow`), or a material DBOC names; scale and power (DBOC's, else DepthDefaults).
+        bool depthRow = false;
+        bool depthOpacity = false;
+        float depth[2] = { 0.6667f, 1.5f };
     };
+
+    // [Model] DepthOpacity: retail's depth-based opacity on (the scene's depth copied once a frame where such a batch draws).
+    bool DepthOpacity();
+    // The scale and power of a depth-fade row whose material DBOC doesn't name ([Model] DepthDefaultScale / DepthDefaultPower;
+    // retail's own values unknown, DBOC's most common pair by default).
+    void DepthDefaults(float out[2]);
+    // [Model] DepthOpacityDebugMode: the depth-faded batches painted by what the fade reads (Model.frag). 1: red where the scene
+    // lies in front of the pixel, green the gap behind it (full at 2 yd), blue the scene's distance (full at 50 yd); 2: red the
+    // scene's distance, green the pixel's own (both full at 40 yd). 0 off.
+    int DepthDebug();
 
     // Retail's shader names (Retail::RetailPackedShader, RetailUnpackedShaders) as our shader's batch; false where our shader
     // doesn't draw that combination yet (it stays with the translated records): crossfades, guild, Illum, the depth fade,

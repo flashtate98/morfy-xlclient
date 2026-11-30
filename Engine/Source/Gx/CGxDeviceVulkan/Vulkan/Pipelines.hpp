@@ -92,6 +92,7 @@ namespace gxvk::vk::pipelines
         WmoGlass      = 10,  // SXC: the liquid windows' glass depth (WmoWindow.frag's GLASS build; Vulkan/WmoWindows)
         WmoGlassFar   = 11,  // SXC: ... the next window the view enters after leaving the first (GLASS and FAR)
         Model         = 12,  // SXC: our model shader for retail models (kb: model-uber-shader)
+        ModelDepth    = 13,  // SXC: ... a depth-faded batch: Model.frag's DEPTH build, reading the scene's depth (Vulkan/SceneDepth)
         Count
     };
 

@@ -106,6 +106,20 @@ namespace {
             announced.edge[2] = fade.z;
         }
 
+        // Retail's depth-based opacity: a material DBOC names, or a depth-fade row (DepthDefaults without DBOC).
+        if (SXC::ModelShader::DepthOpacity()) {
+            const CM2Shared::SxcDepthOpacity depth = model->m_shared->SxcDepthOpacityOf(batch->m_materialIndex);
+
+            if (depth.on) {
+                announced.depthOpacity = true;
+                announced.depth[0] = depth.scale;
+                announced.depth[1] = depth.power;
+            } else if (announced.depthRow) {
+                announced.depthOpacity = true;
+                SXC::ModelShader::DepthDefaults(announced.depth);
+            }
+        }
+
         SXC::ModelShader::BeginDraw(announced);
         return true;
     }

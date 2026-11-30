@@ -46,6 +46,8 @@ public:
     bool ParticleExtras(const char* name, std::vector<ParticleExtra>& extras);
     // A prepared model's EDGF entries (the edge fade per material, RetailModel.h EdgeFade). False without.
     bool EdgeFades(const char* name, std::vector<EdgeFade>& fades);
+    // A prepared model's DBOC entries (the depth-based opacity per material, RetailModel.h DepthOpacity). False without.
+    bool DepthOpacities(const char* name, std::vector<DepthOpacity>& entries);
 
 private:
     struct Impl;

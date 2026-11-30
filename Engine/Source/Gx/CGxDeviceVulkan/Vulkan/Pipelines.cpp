@@ -4,6 +4,7 @@
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Lights.hpp" // SXC:
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Water.hpp"  // SXC:
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/WmoExtra.hpp"  // SXC: our WMO shader's set 2
+#include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/SceneDepth.hpp"  // SXC: the depth-faded models' set 2
 
 #include <cstdio>
 #include <cstring>
@@ -255,7 +256,7 @@ namespace gxvk::vk::pipelines
         else if (draw.fragment == FragmentProgram::Wmo || draw.fragment == FragmentProgram::WmoWindow || draw.fragment == FragmentProgram::WmoGlass
                  || draw.fragment == FragmentProgram::WmoGlassFar)
             samplerMask = wmo::SamplerMask(draw.wmoOptions);  // SXC: what our WMO pixel module declares
-        else if (draw.fragment == FragmentProgram::Model)
+        else if (draw.fragment == FragmentProgram::Model || draw.fragment == FragmentProgram::ModelDepth)
             samplerMask = model::SamplerMask(draw.modelOptions);  // SXC: what our model pixel module declares
         else if (draw.fragment == FragmentProgram::FixedFunction || draw.fragment == FragmentProgram::FixedFunctionTranslated
                  || draw.fragment == FragmentProgram::Decal)
@@ -268,14 +269,18 @@ namespace gxvk::vk::pipelines
                            || (draw.vertex == VertexProgram::Translated && draw.vertexRecord && draw.vertexRecord->grass);
         const bool lit = (draw.fragment == FragmentProgram::Translated && draw.fragmentRecord && draw.fragmentRecord->lights)
                          || draw.fragment == FragmentProgram::Wmo    // SXC: our WMO shader takes our lights
-                         || draw.fragment == FragmentProgram::Model; // SXC: and our model shader
+                         || draw.fragment == FragmentProgram::Model  // SXC: and our model shader
+                         || draw.fragment == FragmentProgram::ModelDepth;
         // Our water (SXC/Water): the scene behind it in set 2, the lights' set 3.
         // SXC: the liquid windows read it too (Vulkan/WmoWindows).
         const bool water = draw.fragment == FragmentProgram::Water || draw.fragment == FragmentProgram::WmoWindow || draw.fragment == FragmentProgram::WmoGlass
                            || draw.fragment == FragmentProgram::WmoGlassFar;
         // SXC: our WMO shader: its extra vertex data in set 2 (Vulkan/WmoExtra), the lights' set 3.
         const bool wmo = draw.fragment == FragmentProgram::Wmo;
-        if (!LayoutFor(samplerMask, cover ? kExtraCover : (water ? kExtraWater : (wmo ? kExtraWmo : (lit ? kExtraLights : kExtraNone))), layoutIndex))
+        // SXC: our model shader's depth-faded batches: the scene's depth in set 2 (Vulkan/SceneDepth), the lights' set 3.
+        const bool sceneDepth = draw.fragment == FragmentProgram::ModelDepth;
+        if (!LayoutFor(samplerMask, cover ? kExtraCover : (water ? kExtraWater : (wmo ? kExtraWmo : (sceneDepth ? kExtraSceneDepth : (lit ? kExtraLights : kExtraNone)))),
+                       layoutIndex))
         {
             ++s.stats.skipped;
             return false;
@@ -353,6 +358,7 @@ namespace gxvk::vk::pipelines
         const VkDescriptorSet set2 = cover ? gxvk::vk::cover::FrameSet(slot, serial)
                                      : water ? gxvk::vk::water::FrameSet(slot, serial)
                                      : wmo   ? gxvk::vk::wmoextra::FrameSet(slot, serial)   // SXC: our WMO shader's extra vertex data, the terrain's table
+                                     : sceneDepth ? gxvk::vk::scenedepth::FrameSet(slot, serial)   // SXC: the scene's depth for the depth-faded models
                                              : VK_NULL_HANDLE;
         // SXC: set 3, the lights' (filled at the frame's first use), for the draw's surface class: the
         // terrain outdoor; a lit module as the device found it (a WMO group indoor or outdoor, models
@@ -363,7 +369,7 @@ namespace gxvk::vk::pipelines
         // SXC: set 4, the covers' again, for our WMO shader with the terrain's table (16's ground wetness: the maps).
         const bool wmoCover = wmo && gxvk::vk::wmoextra::Ground();
         const VkDescriptorSet set4 = wmoCover ? gxvk::vk::cover::FrameSet(slot, serial) : VK_NULL_HANDLE;
-        if (((cover || water || wmo) && set2 == VK_NULL_HANDLE) || ((cover || lit || water) && set3 == VK_NULL_HANDLE) || (wmoCover && set4 == VK_NULL_HANDLE))
+        if (((cover || water || wmo || sceneDepth) && set2 == VK_NULL_HANDLE) || ((cover || lit || water) && set3 == VK_NULL_HANDLE) || (wmoCover && set4 == VK_NULL_HANDLE))
         {
             ++s.stats.skipped;
             return false;
@@ -410,7 +416,9 @@ namespace gxvk::vk::pipelines
             b.offset1 = offset1;
             b.have1   = true;
         }
-        if ((cover || water || wmo) && b.set2 != set2)  // SXC:
+        // SXC: every kind with a set 2 binds it here (the depth-faded models once didn't: they read a stale set, every glow
+        // faded away, Seyri 2026-11-30).
+        if ((cover || water || wmo || sceneDepth) && b.set2 != set2)
         {
             d.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout.layout, 2, 1, &set2, 0, nullptr);
             b.set2 = set2;

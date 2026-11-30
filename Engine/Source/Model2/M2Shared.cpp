@@ -616,7 +616,10 @@ bool M2RetailOwnShaders(const M2Batch* batch, const char** vertex, const char** 
     if (Retail::IsRetailPacked(batch->m_shader)) {
         const Retail::RetailShader& real = Retail::RetailPackedShader(batch->m_shader & Retail::kRetailIndexMask);
 
-        if (!real.vertex || real.unavailable || real.nameUnknown || batch->m_textureCount < real.textures) {
+        // The depth-fade rows are unavailable to the translated shaders only: our model shader draws them (SXC::ModelShader).
+        const bool depthRow = real.pixel && std::strstr(real.pixel, "_Depth") != nullptr;
+
+        if (!real.vertex || (real.unavailable && !depthRow) || real.nameUnknown || batch->m_textureCount < real.textures) {
             return false;
         }
 
@@ -2098,6 +2101,20 @@ int32_t CM2Shared::Initialize() {
         for (const Retail::EdgeFade& fade : fades) {
             if (fade.material < this->m_sxcEdgeFades.size()) {
                 this->m_sxcEdgeFades[fade.material] = SxcEdgeFade{fade.x, fade.y, fade.z};
+            }
+        }
+    }
+
+    // Not in the original: SXC, a retail model's depth-based opacity per material (see m_sxcDepthOpacities).
+    this->m_sxcDepthOpacities.clear();
+    std::vector<Retail::DepthOpacity> opacities;
+
+    if (this->m_sxcRetail && Retail::Source().DepthOpacities(this->m_fileName, opacities)) {
+        this->m_sxcDepthOpacities.resize(this->m_data->m_materials.m_count);
+
+        for (const Retail::DepthOpacity& entry : opacities) {
+            if (entry.material < this->m_sxcDepthOpacities.size()) {
+                this->m_sxcDepthOpacities[entry.material] = SxcDepthOpacity{true, entry.scale, entry.power};
             }
         }
     }

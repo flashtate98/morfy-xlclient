@@ -48,6 +48,36 @@ layout(std140, set = 1, binding = 0) uniform Regs {
 #include "Lights.glsl"
 #include "Push.glsl"
 
+#if DEPTH
+// Retail's depth-based opacity (every model program has it; DBOC's materials, the depth-fade ids; kb: model-uber-shader):
+// the scene's depth as it stood before this batch (Vulkan/SceneDepth), by pixel. The push block's second column: the scale,
+// the power, the viewport's depth range.
+layout(set = 2, binding = 0) uniform sampler2D sceneDepth;
+
+// The view distance (yd) of a window depth: the native projection (the push block's third column: P22, P32, P23, P33, as
+// WaterCapture.comp takes them) solved for the view's z, as a distance.
+float ViewDistance(float d)
+{
+    float ndc = (d - pc.xform[1].z) / max(pc.xform[1].w - pc.xform[1].z, 1e-6);
+    vec4 p = pc.xform[2];
+    float denominator = ndc * p.z - p.x;
+    return abs(denominator) > 1e-8 ? abs((p.y - ndc * p.w) / denominator) : 1e9;
+}
+
+// The scene's view distance behind this pixel (yd).
+float SceneZ()
+{
+    return ViewDistance(texelFetch(sceneDepth, ivec2(gl_FragCoord.xy), 0).r);
+}
+
+// How far (yd) the scene lies behind this pixel: both distances from window depths through the same projection (the first
+// build took the pixel's own from the view position, of the other sign: every pixel came out in front, Seyri 2026-11-30).
+float SceneGap()
+{
+    return SceneZ() - ViewDistance(gl_FragCoord.z);
+}
+#endif
+
 // One cascade's lit share: the centre and the taps (p5, p7, p9, p11; or p5..p12 with nine), each 1 where the map's depth
 // is at or beyond the pixel's, summed (as Wmo.frag; the model records' shadow permutations read the same constants).
 float Taps(sampler2D map, vec2 coord, float depth, bool nine)
@@ -214,6 +244,27 @@ void main()
     }
 
     alpha *= inEdge;
+
+#if DEPTH
+    // Retail's depth-based opacity: opacity x pow(saturate((the scene's depth - this pixel's) x scale), power).
+    alpha *= pow(clamp(SceneGap() * pc.xform[1].x, 0.0, 1.0), max(pc.xform[1].y, 0.01));
+
+    // [Model] DepthOpacityDebug (the push block's first column, w): red where the scene lies in front of the pixel (gap <= 0),
+    // green the gap behind it (full at 2 yd), blue the scene's distance (full at 50 yd); opaque.
+    if (pc.xform[0].w > 1.5)
+    {
+        // Mode 2: the raw distances (red the scene's, green the pixel's own; both full at 40 yd).
+        oC0 = vec4(clamp(SceneZ() / 40.0, 0.0, 1.0), clamp(ViewDistance(gl_FragCoord.z) / 40.0, 0.0, 1.0), 0.0, 1.0);
+        return;
+    }
+
+    if (pc.xform[0].w > 0.5)
+    {
+        float gap = SceneGap();
+        oC0 = vec4(gap <= 0.0 ? 1.0 : 0.0, clamp(gap * 0.5, 0.0, 1.0), clamp(SceneZ() / 50.0, 0.0, 1.0), 1.0);
+        return;
+    }
+#endif
 
     // Times the sun shadow's 0.7..1.
     float shade = SunShadow() * 0.3 + 0.7;

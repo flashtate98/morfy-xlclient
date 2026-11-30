@@ -321,6 +321,8 @@ namespace gxvk::vk::view
         }
 
         if (draw.fragment == FP::Terrain) c.terrainFragment |= pipelines::terrain::kFragmentSecondView;
+        // SXC: a depth-faded model batch (Vulkan/SceneDepth) without the fade: the copy is the main view's depth.
+        if (draw.fragment == FP::ModelDepth) c.fragment = FP::Model;
         c.cull = draw.cull == 1u ? 2u : draw.cull == 2u ? 1u : 0u;   // a mirror turns the winding over
         c.viewport.x      *= s.scaleX;
         c.viewport.y      *= s.scaleY;

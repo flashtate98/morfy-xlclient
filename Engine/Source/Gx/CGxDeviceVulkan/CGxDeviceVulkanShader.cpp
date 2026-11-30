@@ -29,6 +29,7 @@
 #include "SXC/Lights/Lights.h"
 #include "SXC/Wmo/Wmo.h"  // SXC: our WMO shader's seam
 #include "SXC/ModelShader/ModelShader.h"  // SXC: our model shader's seam
+#include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/SceneDepth.hpp"  // SXC: the depth-faded models' scene depth
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame.hpp"  // SXC:
 
 namespace {
@@ -641,6 +642,28 @@ uint32_t CGxDeviceVulkan::IShaderPrograms(pipelines::Draw& draw) {
             draw.xform[1] = modelBatch.edge[1];
             draw.xform[2] = modelBatch.edge[2];
             draw.xform[3] = 0.0f;
+
+            // Retail's depth-based opacity (Vulkan/SceneDepth): the scene's depth copied at the frame's first such batch, before
+            // the draw takes the pass; the push block's second column the scale, the power, the viewport's depth range. Without
+            // the copy the batch draws unfaded.
+            if (modelBatch.depthOpacity && gxvk::vk::scenedepth::Copy()) {
+                VkViewport viewport = {};
+                VkRect2D scissor = {};
+                const bool placed = this->IPlaceD3d(viewport, scissor);
+                draw.fragment = pipelines::FragmentProgram::ModelDepth;
+                draw.xform[4] = modelBatch.depth[0];
+                draw.xform[5] = modelBatch.depth[1];
+                draw.xform[6] = placed ? viewport.minDepth : 0.0f;
+                draw.xform[7] = placed ? viewport.maxDepth : 1.0f;
+                draw.xform[3] = static_cast<float>(SXC::ModelShader::DepthDebug());   // Model.frag's debug view (0 off)
+                // The native projection's P22, P32, P23, P33 (row-major, row vectors), the third column: the window depth back
+                // to the view's distance as the water's and the fog's copies do (the shader registers' copy didn't match).
+                const float* proj = reinterpret_cast<const float*>(&this->m_projNative);
+                draw.xform[8] = proj[2 * 4 + 2];
+                draw.xform[9] = proj[3 * 4 + 2];
+                draw.xform[10] = proj[2 * 4 + 3];
+                draw.xform[11] = proj[3 * 4 + 3];
+            }
             // The registers as for a translated module: past 256 rows only the bone palettes (and the shadow matrices
             // below them), up to the end of the last palette.
             draw.vertexRows = pipelines::kVertexRowsLarge;

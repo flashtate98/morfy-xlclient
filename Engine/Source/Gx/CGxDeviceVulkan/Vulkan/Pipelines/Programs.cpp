@@ -132,7 +132,8 @@ namespace gxvk::vk::pipelines::detail
             return false;
         // Our model shader for retail models (kb: model-uber-shader), in the generic slots.
         if (!CreateModule(kModelVert, sizeof kModelVert, s.vert[static_cast<uint32_t>(VertexProgram::Model)], "Model.vert")
-            || !CreateModule(kModelFrag, sizeof kModelFrag, s.frag[static_cast<uint32_t>(FragmentProgram::Model)], "Model.frag"))
+            || !CreateModule(kModelFrag, sizeof kModelFrag, s.frag[static_cast<uint32_t>(FragmentProgram::Model)], "Model.frag")
+            || !CreateModule(kModelFragDepth, sizeof kModelFragDepth, s.frag[static_cast<uint32_t>(FragmentProgram::ModelDepth)], "Model.frag (depth)"))
             return false;
         // The liquid windows (10, 14), replayed after the water's scene copy (Vulkan/WmoWindows).
         if (!CreateModule(kWmoVertWindow, sizeof kWmoVertWindow, s.vert[static_cast<uint32_t>(VertexProgram::WmoWindow)], "Wmo.vert (window)")
@@ -227,7 +228,8 @@ namespace gxvk::vk::pipelines::detail
     const VkSpecializationInfo* FragmentSpecialization(const Key& k, TerrainSpecialization& storage)
     {
         if (k.fragment == static_cast<uint32_t>(FragmentProgram::Wmo)) return WmoSpecialization(k, storage);
-        if (k.fragment == static_cast<uint32_t>(FragmentProgram::Model)) return ModelSpecialization(k, storage);
+        if (k.fragment == static_cast<uint32_t>(FragmentProgram::Model) || k.fragment == static_cast<uint32_t>(FragmentProgram::ModelDepth))
+            return ModelSpecialization(k, storage);
         if (k.fragment != static_cast<uint32_t>(FragmentProgram::Terrain)) return nullptr;
         // 3: the underlay of a raised chunk (its pixels don't write the covers' surface grid); 4: a second
         // view's copy (Vulkan/View.cpp: nor do its, they aren't the screen's).

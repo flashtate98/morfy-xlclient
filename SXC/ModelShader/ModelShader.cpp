@@ -16,6 +16,36 @@ namespace {
         return s_setting;
     }
 
+    // Retail's depth-based opacity (kb: model-uber-shader): DBOC's scale and power [believed], and what a depth-fade row
+    // without DBOC takes.
+    SXC::Settings::Bool& DepthSetting() {
+        static SXC::Settings::Bool s_setting("Model", "DepthOpacity", true, "Models: depth-based opacity",
+            "Retail's soft intersections: batches the model's DBOC names (mostly spells, fog and clouds) and the depth-fade shaders "
+            "turn transparent as they come close to what lies behind them. Copies the scene's depth once a frame where such a batch "
+            "draws. Off: they cut hard into the ground and walls.");
+        return s_setting;
+    }
+
+    SXC::Settings::Float& DepthScale() {
+        static SXC::Settings::Float s_setting("Model", "DepthDefaultScale", 0.6667f, 0.01f, 10.0f, "Models: depth fade scale (no DBOC)",
+            "For depth-fade shaders whose material DBOC doesn't name: 1 / the yards over which they fade (0.67: 1.5 yd).");
+        return s_setting;
+    }
+
+    SXC::Settings::Float& DepthPower() {
+        static SXC::Settings::Float s_setting("Model", "DepthDefaultPower", 1.5f, 0.1f, 4.0f, "Models: depth fade power (no DBOC)",
+            "For depth-fade shaders whose material DBOC doesn't name: the fade's curve (above 1 sharper near the surface).");
+        return s_setting;
+    }
+
+    SXC::Settings::Int& DepthDebugSetting() {
+        static SXC::Settings::Int s_setting("Model", "DepthOpacityDebugMode", 0, 0, 2, "Models: depth fade debug view",
+            "Paints the depth-faded batches by what the fade reads. 1: red where the scene lies in front of the pixel, green the gap "
+            "behind it (full at 2 yd), blue the scene's distance (full at 50 yd). 2: red the scene's distance, green the pixel's own "
+            "(both full at 40 yd).");
+        return s_setting;
+    }
+
     // Retail's pixel combiners in wowdev's order (the index WoW Forever's combiners_uber_* programs switch on), and the
     // textures each samples; 0 where our shader doesn't draw it yet.
     struct Combiner { const char* name; uint32_t textures; };
@@ -46,12 +76,34 @@ namespace SXC::ModelShader {
         return Setting().Get();
     }
 
+    bool DepthOpacity() {
+        return DepthSetting().Get();
+    }
+
+    int DepthDebug() {
+        return DepthDebugSetting().Get();
+    }
+
+    void DepthDefaults(float out[2]) {
+        out[0] = DepthScale().Get();
+        out[1] = DepthPower().Get();
+    }
+
     bool Decode(const char* vertex, const char* pixel, Batch& out) {
         if (!vertex || !pixel) {
             return false;
         }
 
         out = Batch();
+
+        // The depth-fade rows: their combiner with the depth-based opacity (Forever's combiners_mod_depth / _mod_mod_depth
+        // compute Mod / Mod_Mod and fade by the scene's depth).
+        const bool modMod = std::strcmp(pixel, "Combiners_Mod_Mod_Depth") == 0;
+
+        if (modMod || std::strcmp(pixel, "Combiners_Mod_Depth") == 0) {
+            out.depthRow = true;
+            pixel = modMod ? "Combiners_Mod_Mod" : "Combiners_Mod";
+        }
         uint32_t textures = 0;
         bool found = false;
 

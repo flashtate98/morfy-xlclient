@@ -114,6 +114,16 @@ bool Parse(const std::vector<uint8_t>& b, Chunks& out, std::string& error) {
                     }
                     break;
                 }
+                case 0x434F4244: { // DBOC: 16-byte entries (scale, power, a 32-bit material, 0)
+                    for (size_t r = 0; r + 16 <= size && out.files.depthOpacities.size() < 4096; r += 16) {
+                        DepthOpacity entry;
+                        std::memcpy(&entry.scale, b.data() + p + r, 4);
+                        std::memcpy(&entry.power, b.data() + p + r + 4, 4);
+                        entry.material = U32(b, p + r + 8);
+                        out.files.depthOpacities.push_back(entry);
+                    }
+                    break;
+                }
                 default:
                     break; // Unknown optional chunks are retained in the original CDN cache.
             }

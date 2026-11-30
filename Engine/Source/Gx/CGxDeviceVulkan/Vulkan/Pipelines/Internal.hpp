@@ -122,7 +122,7 @@ namespace gxvk::vk::pipelines::detail
 
     /// Whether a program is of the translated family (reads set 1, the semantic interface).
     inline bool TranslatedFamily(VertexProgram v) { return v == VertexProgram::Translated || v == VertexProgram::FixedFunctionSemantic || v == VertexProgram::Terrain || v == VertexProgram::Decal || v == VertexProgram::Water || v == VertexProgram::Wmo || v == VertexProgram::WmoWindow || v == VertexProgram::Model; }
-    inline bool TranslatedFamily(FragmentProgram f) { return f == FragmentProgram::Translated || f == FragmentProgram::FixedFunctionTranslated || f == FragmentProgram::Terrain || f == FragmentProgram::Decal || f == FragmentProgram::Water || f == FragmentProgram::Wmo || f == FragmentProgram::WmoWindow || f == FragmentProgram::WmoGlass || f == FragmentProgram::WmoGlassFar || f == FragmentProgram::Model; }
+    inline bool TranslatedFamily(FragmentProgram f) { return f == FragmentProgram::Translated || f == FragmentProgram::FixedFunctionTranslated || f == FragmentProgram::Terrain || f == FragmentProgram::Decal || f == FragmentProgram::Water || f == FragmentProgram::Wmo || f == FragmentProgram::WmoWindow || f == FragmentProgram::WmoGlass || f == FragmentProgram::WmoGlassFar || f == FragmentProgram::Model || f == FragmentProgram::ModelDepth; }
 
     /// What a pipeline is built from. Compared bytewise, so every byte is set (zeroed first).
     struct Key
@@ -316,6 +316,7 @@ namespace gxvk::vk::pipelines::detail
     bool CreateRegsLayout();
     constexpr uint32_t kExtraNone = 0, kExtraCover = 1, kExtraLights = 2, kExtraWater = 3;  // SXC: LayoutEntry::extra
     constexpr uint32_t kExtraWmo = 4;   // SXC: our WMO shader: set 2 its extra vertex data (Vulkan/WmoExtra), set 3 the lights'
+    constexpr uint32_t kExtraSceneDepth = 5;   // SXC: our model shader's depth-faded batches: set 2 the scene's depth (Vulkan/SceneDepth), set 3 the lights'
     bool LayoutFor(uint32_t samplerMask, uint32_t extra, uint32_t& index);
     void DestroyLayouts();
 

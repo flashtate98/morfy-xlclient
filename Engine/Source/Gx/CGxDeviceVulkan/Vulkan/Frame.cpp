@@ -544,6 +544,11 @@ namespace gxvk::vk::frame
         return s.scene.handle != VK_NULL_HANDLE ? s.scene.extent : s.extent;
     }
 
+    bool OnScene()
+    {
+        return s.target.image == nullptr;
+    }
+
     void PixelWritesToReads(VkCommandBuffer cmd)
     {
         if (!cmd || !s.dapi) return;

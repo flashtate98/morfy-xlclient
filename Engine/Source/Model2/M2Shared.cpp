@@ -18,6 +18,7 @@
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Model2/M2Cache.h"
 #include "Engine/Source/Model2/M2Model.h"
+#include "Engine/Source/Model2/M2Physics.h"  // SXC: kb item-physics
 #include "Engine/Source/Os/TimeManager.h"
 #include "Engine/Source/Services/AsyncFile.h"
 #include "Engine/Source/Services/Texture.h"
@@ -2126,7 +2127,67 @@ int32_t CM2Shared::Initialize() {
     }
 #endif
 
+    // Not in the original: SXC, the model's physics (see m_sxcPhysics).
+    this->SxcLoadPhysics();
+
     return 1;
+}
+
+// Not in the original: SXC (kb: item-physics). A retail model's PFDC or PFID first, else a .phys beside the model (older
+// retail models kept theirs there; a retroport can carry one if its bones keep retail's order). Logged once per model.
+void CM2Shared::SxcLoadPhysics() {
+    this->m_sxcPhysics.reset();
+#if defined(WOWDECOMP_RETAIL_MODELS)
+    std::vector<uint8_t> bytes;
+    std::string from, error;
+
+    if (this->m_sxcRetail && !Retail::Source().Physics(this->m_fileName, bytes, from, error) && !error.empty()) {
+        SXC::Log("physics: %s: %s can't be read: %s", this->m_fileName, from.c_str(), error.c_str());
+    }
+
+    if (bytes.empty()) {
+        std::string beside = this->m_fileName;
+        const size_t dot = beside.find_last_of('.');
+        const size_t slash = beside.find_last_of("\\/");
+
+        if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) {
+            return;
+        }
+
+        beside.replace(dot, std::string::npos, ".phys");
+        std::string missing;
+
+        if (!Retail::ReadArchiveFile(beside.c_str(), bytes, missing) || bytes.empty()) {
+            return;
+        }
+
+        from = beside;
+    }
+
+    auto data = std::make_shared<M2Physics::Data>();
+
+    if (!M2Physics::Parse(bytes.data(), bytes.size(), *data, error)) {
+        SXC::Log("physics: %s: %s isn't readable: %s", this->m_fileName, from.c_str(), error.c_str());
+        return;
+    }
+
+    std::vector<uint32_t> flags(this->m_data->m_bones.m_count);
+
+    for (uint32_t i = 0; i < this->m_data->m_bones.m_count; i++) {
+        flags[i] = this->m_data->m_bones[i].m_flags;
+    }
+
+    std::string notes;
+
+    if (!M2Physics::Check(*data, flags, error, notes)) {
+        SXC::Log("physics: %s: %s doesn't fit the model: %s", this->m_fileName, from.c_str(), error.c_str());
+        return;
+    }
+
+    SXC::Log("physics: %s (%s): %s%s%s", this->m_fileName, from.c_str(), M2Physics::Summary(*data).c_str(),
+        notes.empty() ? "" : "; ", notes.c_str());
+    this->m_sxcPhysics = std::move(data);
+#endif
 }
 
 // INLINED

@@ -81,6 +81,10 @@ struct ModelFiles {
     std::vector<ParticleExtra> particles;   // one per emitter once prepared (LegacyParticles); from Parse, EXP2's alone
     std::vector<EdgeFade> edgeFades;        // EDGF, by material; empty without the chunk
     std::vector<DepthOpacity> depthOpacities;   // DBOC, by material; empty without the chunk
+    // SXC: the model's physics (kb: item-physics): PFDC's payload (a whole .phys), or the FileDataID of the .phys a PFID
+    // chunk names. Parsed by M2Physics when the model initializes.
+    std::vector<uint8_t> physics;
+    uint32_t physicsFile = 0;
 };
 
 struct HelmetAnchor {

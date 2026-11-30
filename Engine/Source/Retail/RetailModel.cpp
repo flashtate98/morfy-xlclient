@@ -125,6 +125,12 @@ bool Parse(const std::vector<uint8_t>& b, Chunks& out, std::string& error) {
                     }
                     break;
                 }
+                case 0x43444650: // PFDC: the model's .phys inline (SXC, kb: item-physics)
+                    out.files.physics.assign(b.begin() + p, b.begin() + p + size);
+                    break;
+                case 0x44494650: // PFID: the FileDataID of the model's .phys
+                    if (size >= 4) out.files.physicsFile = U32(b, p);
+                    break;
                 default:
                     break; // Unknown optional chunks are retained in the original CDN cache.
             }
@@ -1103,6 +1109,28 @@ bool PrepareModel(const std::vector<uint8_t>& bytes, std::vector<uint8_t>& prepa
         for (uint32_t i = 0; i < U32(b, 0x98); ++i) {
             const size_t p = U32(b, 0x9c) + size_t(i) * 2;
             if (U16(b, p) != 0xffff && U16(b, p) >= U32(b, 0x60)) { b[p] = 0xff; b[p + 1] = 0xff; }
+        }
+    }
+    // SXC: Retail stores some events' times out of order (Lorthemar's $CST in animation 508: 267, then 0), which
+    // failed the whole model. An event track has times only, no values, so sorting them in place changes nothing
+    // but their order, which the legacy code expects ascending. Times in an external .anim are left to Validate.
+    if (Array(b, 0x100, 36) && Array(b, 0x1c, 64)) {
+        std::vector<uint32_t> times;
+        for (uint32_t i = 0; i < U32(b, 0x100); ++i) {
+            const size_t t = U32(b, 0x104) + size_t(i) * 36 + 24;
+            if (!Array(b, t + 4, 8)) continue;
+            const bool global = U16(b, t + 2) != 0xffff;
+            for (uint32_t s = 0; s < U32(b, t + 4); ++s) {
+                if (!global && (s >= U32(b, 0x1c) || !(U32(b, U32(b, 0x20) + size_t(s) * 64 + 12) & 0x20))) continue;
+                const size_t pair = U32(b, t + 8) + size_t(s) * 8;
+                if (!Array(b, pair, 4) || U32(b, pair) < 2) continue;
+                const size_t start = U32(b, pair + 4);
+                times.resize(U32(b, pair));
+                for (size_t j = 0; j < times.size(); ++j) times[j] = U32(b, start + j * 4);
+                if (std::is_sorted(times.begin(), times.end())) continue;
+                std::sort(times.begin(), times.end());
+                for (size_t j = 0; j < times.size(); ++j) Put(b, start + j * 4, times[j]);
+            }
         }
     }
     if (!Validate(b, files, error)) return false;

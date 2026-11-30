@@ -823,6 +823,29 @@ bool LocalSource::DepthOpacities(const char* name, std::vector<DepthOpacity>& en
     return !entries.empty();
 }
 
+bool LocalSource::Physics(const char* name, std::vector<uint8_t>& bytes, std::string& from, std::string& error) {
+    bytes.clear();
+    from.clear();
+    error.clear();
+    uint32_t file = 0;
+    {
+        const auto key = Normalize(name);
+        std::lock_guard<std::mutex> lock(m_impl->mutex);
+        const auto model = m_impl->models.find(key);
+        if (model == m_impl->models.end() || !model->second.first) return false;
+        const ModelFiles& files = model->second.first->files;
+        if (!files.physics.empty()) {
+            bytes = files.physics;
+            from = "PFDC";
+            return true;
+        }
+        file = files.physicsFile;
+    }
+    if (!file) return false;
+    from = "PFID " + std::to_string(file);
+    return ReadFileDataId(file, bytes, error);  // outside the lock: the read takes it itself
+}
+
 LocalSource& Source() {
     static LocalSource source;
     return source;

@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 #include "Engine/Source/Model2/M2Data.h"
 #include "Engine/Source/Tempest/CAaBox.h"
@@ -18,6 +19,7 @@ class CM2Shared;
 class CShaderEffect;
 class CTexture;
 class SFileImpl;
+namespace M2Physics { struct Data; }
 
 class TextureComboList {
     public:
@@ -109,6 +111,11 @@ class CM2Shared {
     };
     std::vector<SxcDepthOpacity> m_sxcDepthOpacities;
     SxcDepthOpacity SxcDepthOpacityOf(uint32_t material) const { return material < m_sxcDepthOpacities.size() ? m_sxcDepthOpacities[material] : SxcDepthOpacity(); }
+    // Not in the original: SXC. The model's physics (M2Physics::Data: bodies on bones, shapes, joints; kb: item-physics), read
+    // once in Initialize from a retail model's PFDC or PFID, else from a .phys beside the model; null without. Shared by the
+    // instances, which keep their own simulation state.
+    std::shared_ptr<const M2Physics::Data> m_sxcPhysics;
+    void SxcLoadPhysics();
     // Not in the original: SXC. A retail (MD21) model, served by Retail::LocalSource; set in Initialize, read where
     // asking the source each frame would cost (its batches' shaders and texture matrices follow retail).
     bool m_sxcRetail = false;

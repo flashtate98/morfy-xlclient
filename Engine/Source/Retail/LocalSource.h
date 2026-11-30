@@ -48,6 +48,10 @@ public:
     bool EdgeFades(const char* name, std::vector<EdgeFade>& fades);
     // A prepared model's DBOC entries (the depth-based opacity per material, RetailModel.h DepthOpacity). False without.
     bool DepthOpacities(const char* name, std::vector<DepthOpacity>& entries);
+    // SXC: a prepared model's physics, a whole .phys (kb: item-physics): PFDC's payload, or the file its PFID names, read by
+    // FileDataID. `from` says which ("PFDC" or "PFID <id>"). False when the model has neither, or the PFID file can't be read
+    // (`error` then says why).
+    bool Physics(const char* name, std::vector<uint8_t>& bytes, std::string& from, std::string& error);
 
 private:
     struct Impl;

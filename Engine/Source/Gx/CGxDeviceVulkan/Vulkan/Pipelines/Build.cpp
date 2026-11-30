@@ -4,6 +4,8 @@
 
 #include <cstring>
 
+#include "SXC/Log.h"  // SXC: the builds in sxc.log
+
 namespace
 {
     using namespace gxvk::vk::pipelines::detail;
@@ -457,8 +459,13 @@ namespace
     const char* ProgramName(uint32_t program, uint16_t record, bool vertex)
     {
         if (const manifest::Record* r = manifest::At(record)) return manifest::FirstName(*r);
-        static const char* kVertex[]   = { "FixedFunction", "Ui", "FixedFunctionSemantic", "Translated", "Terrain", "Decal", "Water" };
-        static const char* kFragment[] = { "FixedFunction", "Ui", "Desaturate", "FixedFunctionTranslated", "Translated", "Terrain", "Decal", "Water" };
+        // SXC: every program named, checked against the enums (the tables once stopped at Water and Model read past them,
+        // a crash in the pipeline log, Seyri 2026-11-30).
+        static const char* kVertex[]   = { "FixedFunction", "Ui", "FixedFunctionSemantic", "Translated", "Terrain", "Decal", "Water", "Wmo", "WmoWindow", "Model" };
+        static const char* kFragment[] = { "FixedFunction", "Ui", "Desaturate", "FixedFunctionTranslated", "Translated", "Terrain", "Decal", "Water",
+                                           "Wmo", "WmoWindow", "WmoGlass", "WmoGlassFar", "Model", "ModelDepth" };
+        static_assert(sizeof kVertex / sizeof *kVertex == static_cast<size_t>(VertexProgram::Count), "a vertex program without a name");
+        static_assert(sizeof kFragment / sizeof *kFragment == static_cast<size_t>(FragmentProgram::Count), "a fragment program without a name");
         if (vertex) return program < kVertexPrograms ? kVertex[program] : "?";
         return program < kFragmentPrograms ? kFragment[program] : "?";
     }
@@ -637,6 +644,11 @@ namespace
         info.renderPass          = k.pass;
         info.subpass             = 0;
 
+        // SXC: every build in sxc.log, which is written at once (gx.log is lost in a crash): the driver's compiler crashed on a
+        // thread of its own (nvgpucomp64.dll, Seyri 2026-11-30), and the last lines name what it was given.
+        SXC::Log("vulkan: pipeline %u: vertex %s, pixel %s, model 0x%05x, wmo 0x%x, terrain 0x%x/0x%x, blend %u, depth %u%u, layout %u",
+                 static_cast<uint32_t>(s.stats.pipelineBuilds + 1), ProgramName(k.vertex, k.vertexRecord, true), ProgramName(k.fragment, k.fragmentRecord, false),
+                 k.modelOptions, k.wmoOptions, k.terrainVertex, k.terrainFragment, k.blend, k.depthTest, k.depthWrite, k.layoutIndex);
         const VkResult r = s.dapi->CreateGraphicsPipelines(s.device, s.cache, 1, &info, nullptr, &out);
         if (r != VK_SUCCESS)
         {

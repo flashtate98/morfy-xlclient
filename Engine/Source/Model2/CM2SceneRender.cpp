@@ -32,6 +32,7 @@
 #include "SXC/Settings/Settings.h"  // SXC: [Models] AlphaKeyRetail
 #include "SXC/ModelShader/ModelShader.h"  // SXC: our model shader (kb: model-uber-shader)
 #include "SXC/ModelShader/ParticleShader.h"  // SXC: our particle shader (kb: modern-model-shaders, Particles)
+#include "SXC/ModelShader/ProjectedShader.h"  // SXC: our projected-texture shader
 #include "WarcraftXL/Seams.h"
 
 namespace {
@@ -841,7 +842,51 @@ void CM2SceneRender::DrawBatchProj() {
     this->SetupBillboardView(*reinterpret_cast<const C3Vector*>(&this->m_scene->m_viewInv.d0));
     CShaderEffect::SetTexMtx_TexGen(GxTexGen_World, texMatrix, 0);
     CShaderEffect::SetTexMtx_TexGen(GxTexGen_World, depthMatrix, 1);
+
+    // Not in the original: SXC, our projected-texture shader for a retail model's batch (SXC::ProjectedShader; kb:
+    // modern-model-shaders): its textures in stages 0-2 (SetupTextures bound them), t0's and t1's texture transforms.
+    const bool ours = this->m_curModel->m_shared->m_sxcRetail && CShaderEffect::s_enableShaders && SXC::ProjectedShader::OurShader();
+
+    if (ours) {
+        SXC::ProjectedShader::Batch batch;
+        const M2Batch* curBatch = this->m_curBatch;
+        batch.textures = curBatch->m_textureCount < 1 ? 1u : (curBatch->m_textureCount > 3 ? 3u : curBatch->m_textureCount);
+
+        for (uint32_t k = 0; k < 2; k++) {
+            const uint32_t combo = k + curBatch->m_textureTransformComboIndex;
+            const uint32_t transform = combo < this->m_data->m_textureTransformCombos.m_count ? this->m_data->m_textureTransformCombos[combo] : 0xFFFF;
+
+            if (transform < this->m_data->m_textureTransforms.m_count) {
+                const C44Matrix& m = this->m_curModel->m_textureMatrices[transform];
+                const float row[6] = { m.a0, m.b0, m.d0, m.a1, m.b1, m.d1 };
+                std::memcpy(batch.transform[k], row, sizeof row);
+            }
+        }
+
+        // The clip: the UV range the section's own vertices span (the projection reproduces the mesh's UVs, so inside that
+        // range is the mesh's footprint). Not the box in positions: the terrain squares are drawn in camera space, rotated
+        // with the view, and a box there turned with the camera (Seyri 2026-11-30).
+        const M2SkinProfile* skin = this->m_curModel->m_shared->m_skinData;
+        const M2SkinSection* section = this->m_curSkinSection;
+        float range[4] = { 1e30f, 1e30f, -1e30f, -1e30f };
+
+        for (uint32_t v = 0; v < section->m_vertexCount; v++) {
+            const C2Vector& uv = this->m_data->m_vertices[skin->m_vertices[v + section->m_vertexStart]].m_texcoord[0];
+            range[0] = uv.x < range[0] ? uv.x : range[0];
+            range[1] = uv.y < range[1] ? uv.y : range[1];
+            range[2] = uv.x > range[2] ? uv.x : range[2];
+            range[3] = uv.y > range[3] ? uv.y : range[3];
+        }
+
+        std::memcpy(batch.box, range, sizeof range);
+        SXC::ProjectedShader::BeginDraw(batch);
+    }
+
     this->m_scene->m_projectTextureCallback(box, imColor, this->m_curLocalLighting, this->m_scene->m_projectTextureParam, (this->m_curModel->m_fFlags >> 2) & 1);
+
+    if (ours) {
+        SXC::ProjectedShader::EndDraw();
+    }
     g_theGxDevicePtr->XformSetView(s_identity);
 
     CGxMatrixStack& world = g_theGxDevicePtr->m_xforms[GxXform_World];

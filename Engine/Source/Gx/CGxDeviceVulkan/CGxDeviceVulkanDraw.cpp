@@ -492,6 +492,7 @@ bool CGxDeviceVulkan::IDecalOnCover(pipelines::Draw& d, const SXC::Cover::Decal&
 // GxRs_PolygonOffset, a depth-range value, scaled to the depth buffer's step) and D3D's BLENDFACTOR
 // (the GxRs_BlendFactor value replicated to every channel).
 void CGxDeviceVulkan::IRenderStates(pipelines::Draw& d) {
+    constexpr float kOffsetSlope = 2.0f;   // SXC: the slope factor with a polygon offset (below)
     const uint32_t master = this->m_appMasterEnables;
 
     d.depthTest = (master & (1 << GxMasterEnable_DepthTest)) && this->m_appRenderStates[GxRs_DepthTest].m_value.m_data.i[0];
@@ -518,7 +519,13 @@ void CGxDeviceVulkan::IRenderStates(pipelines::Draw& d) {
             default:                   step = 16777216.0f; break;
         }
 
-        d.depthBias = -this->m_appRenderStates[GxRs_PolygonOffset].m_value.m_data.f[0] * step;
+        const float offset = this->m_appRenderStates[GxRs_PolygonOffset].m_value.m_data.f[0];
+        d.depthBias = -offset * step;
+        // SXC: and a slope factor wherever the engine asks for an offset (the projected textures redraw the terrain's own
+        // triangles over it): D3D9's constant bias was enough while the copy's depths matched the terrain's exactly; our
+        // terrain shader computes its own, and at grazing angles a pixel spans more depth than the constant covers - the
+        // grasslines' burning band showed only looking down or up close (Seyri 2026-11-30).
+        d.depthBiasSlope = offset > 0.0f ? -kOffsetSlope : (offset < 0.0f ? kOffsetSlope : 0.0f);
     }
 
     const float factor = this->m_appRenderStates[GxRs_BlendFactor].m_value.m_data.f[0];

@@ -75,6 +75,7 @@ namespace gxvk::vk::pipelines
         WmoWindow     = 8,   // SXC: the liquid windows (10, 14): Wmo.vert's WINDOW build (Vulkan/WmoWindows)
         Model         = 9,   // SXC: our model shader for retail models (kb: model-uber-shader)
         Particle      = 10,  // SXC: our particle shader for retail emitters (kb: modern-model-shaders, Particles)
+        Projected     = 11,  // SXC: our projected-texture shader for retail models' projected batches
         Count
     };
 
@@ -95,6 +96,7 @@ namespace gxvk::vk::pipelines
         Model         = 12,  // SXC: our model shader for retail models (kb: model-uber-shader)
         ModelDepth    = 13,  // SXC: ... a depth-faded batch: Model.frag's DEPTH build, reading the scene's depth (Vulkan/SceneDepth)
         Particle      = 14,  // SXC: our particle shader for retail emitters (kb: modern-model-shaders, Particles)
+        Projected     = 15,  // SXC: our projected-texture shader for retail models' projected batches
         Count
     };
 
@@ -132,6 +134,13 @@ namespace gxvk::vk::pipelines
     namespace particle
     {
         constexpr uint32_t kProgramMask = 0x1u, kBitsShift = 1, kLit = 1u << 3;
+    }
+
+    // SXC: our projected-texture shader's options (Shaders/Projected.vert, Projected.frag; SXC::ProjectedShader), in
+    // Draw::modelOptions: bits 0-1 the batch's textures (1-3), 2 lit (the stock Diffuse_Proj_Proj records).
+    namespace projected
+    {
+        constexpr uint32_t kTexturesMask = 0x3u, kLit = 1u << 2;
     }
 
     // SXC: our WMO shader's options, packed (Shaders/Wmo.vert, Wmo.frag; kb: our-shaders). The same word
@@ -257,6 +266,7 @@ namespace gxvk::vk::pipelines
         /// The dynamic states: D3D9's DEPTHBIAS, as Vulkan's constant depth bias factor (units of
         /// the depth buffer's smallest step); D3D9's BLENDFACTOR, for the ConstantAlpha blend.
         float depthBias        = 0.0f;
+        float depthBiasSlope   = 0.0f;    ///< SXC: the slope factor with it (CGxDeviceVulkan::IRenderStates)
         float blendConstant[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 
         VertexProgram           vertex         = VertexProgram::FixedFunction;

@@ -1312,7 +1312,9 @@ bool ValidateSkin(const std::vector<uint8_t>& b, const std::vector<uint8_t>& m, 
         uint16_t shader = U16(b, p + 2);
         // Packed ids must carry the retail tag (PrepareSkin); three or four textures only with a packed
         // retail shader, since the stock decoder of non-packed ids knows two stages.
-        if (!n || n > 4 || ((shader & 0x8000) && !IsRetailPacked(shader)) || (n >= 3 && !IsRetailPacked(shader)))
+        // SXC: a projected batch (flag 0x04) with a non-packed id may keep three (PrepareSkin; our projected shader).
+        const bool projected = (b[p] & 0x04) != 0;
+        if (!n || n > 4 || ((shader & 0x8000) && !IsRetailPacked(shader)) || (n >= 3 && !IsRetailPacked(shader) && !(projected && n == 3)))
             return Fail(error, "Retail shader or texture count is not supported yet");
         // The batch geoset index (+6) is unused by the legacy renderer and may exceed the section count in newer models.
         const bool section = U16(b, p + 4) < U32(b, 28);
@@ -1565,7 +1567,8 @@ bool PrepareSkin(std::vector<uint8_t>& b, const std::vector<uint8_t>& m, std::st
             // SXC: a non-packed id decodes to two stages at most in retail too (M2GetPixelShaderID: one texture, or two;
             // WebWowViewerCpp's getPixelShaderId), so a third texture goes unused: the count is cut to two, where the
             // validation refused the model (the fire grasslines, 0x4011 with three; Seyri 2026-11-30).
-            if (U16(b, p + 12) > 2) Put16(b, p + 12, 2);
+            // A projected batch (flag 0x04) keeps three: retail draws it with proj_three_texture (SXC::ProjectedShader).
+            if (U16(b, p + 12) > ((b[p - 2] & 0x04) ? 3 : 2)) Put16(b, p + 12, (b[p - 2] & 0x04) ? 3 : 2);
             continue;
         }
         const uint16_t index = shader & 0x7FFF;

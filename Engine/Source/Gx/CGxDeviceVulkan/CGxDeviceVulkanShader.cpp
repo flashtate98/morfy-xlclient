@@ -30,6 +30,7 @@
 #include "SXC/Wmo/Wmo.h"  // SXC: our WMO shader's seam
 #include "SXC/ModelShader/ModelShader.h"  // SXC: our model shader's seam
 #include "SXC/ModelShader/ParticleShader.h"  // SXC: our particle shader's seam
+#include "SXC/ModelShader/ProjectedShader.h"  // SXC: our projected-texture shader's seam
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/SceneDepth.hpp"  // SXC: the depth-faded models' scene depth
 #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame.hpp"  // SXC:
 
@@ -483,6 +484,49 @@ uint32_t CGxDeviceVulkan::IShaderPrograms(pipelines::Draw& draw) {
         SXC::LogOnce(key, "vulkan: our particle shader: program %u, bits %u, %s (options 0x%x)", particleBatch.program, particleBatch.bits,
                      particleBatch.lit ? "lit" : "unlit", draw.modelOptions);
         return 0x7u;
+    }
+
+    // SXC: our projected-texture shader (Shaders/Projected.vert, Projected.frag; kb: modern-model-shaders) for a retail
+    // model's projected batch CM2SceneRender::DrawBatchProj announces, in place of the stock projection records
+    // (Color_Proj_Proj unlit, Diffuse_Proj_Proj lit) on the terrain squares and doodads the projection paints. It reads the
+    // registers those records read: c2-c5, c6-c9 (the box's texgen and the height's), c10-c12, c28-c31, c30; t0's and
+    // t1's texture transforms in the push block's xform.
+    SXC::ProjectedShader::Batch projectedBatch;
+    if (vsTranslated && SXC::ProjectedShader::Drawing(projectedBatch)) {
+        const CGxShader* vsShader = static_cast<const CGxShader*>(this->m_appRenderStates[GxRs_VertexShader].m_value.m_data.p);
+        const char* name = vsShader ? vsShader->m_key.m_str : nullptr;
+        const bool unlitRecord = name && strncmp(name, "Color_Proj_Proj", 15) == 0;
+        const bool litRecord = name && strncmp(name, "Diffuse_Proj_Proj", 17) == 0;
+
+        if (unlitRecord || litRecord) {
+            namespace projected = pipelines::projected;
+            draw.vertex = pipelines::VertexProgram::Projected;
+            draw.fragment = pipelines::FragmentProgram::Projected;
+            draw.modelOptions = (projectedBatch.textures & projected::kTexturesMask) | (litRecord ? projected::kLit : 0u);
+
+            for (uint32_t k = 0; k < 2; k++) {
+                // Columns 2k and 2k + 1: u' = (a, b, c) . (u, v, 1), v' = (d, e, f) . (u, v, 1); the fourth components
+                // the box (min x, min y, max x, max y, relative to the camera).
+                draw.xform[8 * k + 0] = projectedBatch.transform[k][0];
+                draw.xform[8 * k + 1] = projectedBatch.transform[k][1];
+                draw.xform[8 * k + 2] = projectedBatch.transform[k][2];
+                draw.xform[8 * k + 3] = projectedBatch.box[2 * k];
+                draw.xform[8 * k + 4] = projectedBatch.transform[k][3];
+                draw.xform[8 * k + 5] = projectedBatch.transform[k][4];
+                draw.xform[8 * k + 6] = projectedBatch.transform[k][5];
+                draw.xform[8 * k + 7] = projectedBatch.box[2 * k + 1];
+            }
+
+            draw.vertexRows = pipelines::kVertexRowsLarge;
+            uint32_t used = s_vertexRowsWritten < 256 ? s_vertexRowsWritten : 256;
+            draw.vertexRowsUsed = used < draw.vertexRows ? used : draw.vertexRows;
+
+            char key[48];
+            SStrPrintf(key, sizeof(key), "gxvk-projected %u", draw.modelOptions);
+            SXC::LogOnce(key, "vulkan: our projected-texture shader: %u texture(s), %s (%s)", projectedBatch.textures,
+                         litRecord ? "lit" : "unlit", name);
+            return 0x7u;
+        }
     }
 
     if (!vsTranslated && !psTranslated) {

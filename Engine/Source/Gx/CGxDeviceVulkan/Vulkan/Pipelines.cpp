@@ -280,9 +280,10 @@ namespace gxvk::vk::pipelines
             samplerMask = model::SamplerMask(draw.modelOptions);  // SXC: what our model pixel module declares
         else if (draw.fragment == FragmentProgram::Particle || draw.fragment == FragmentProgram::Projected)
             samplerMask = 0x7u;   // SXC: our particle and projected-texture pixel modules: three textures
-        else if (draw.fragment == FragmentProgram::FixedFunction || draw.fragment == FragmentProgram::FixedFunctionTranslated
-                 || draw.fragment == FragmentProgram::Decal)
+        else if (draw.fragment == FragmentProgram::FixedFunction || draw.fragment == FragmentProgram::FixedFunctionTranslated)
             samplerMask = 3u;
+        else if (draw.fragment == FragmentProgram::Decal)
+            samplerMask = 7u;   // SXC: stages 0, 1 and a retail projected batch's third texture (Decal.frag)
         uint32_t layoutIndex = 0;
         // SXC: our terrain shader and the decals on the covers read the covers' set 2 (and the lights'
         // set 3); the translated pixel modules flagged `lights` (models, WMOs) the lights' set 3.

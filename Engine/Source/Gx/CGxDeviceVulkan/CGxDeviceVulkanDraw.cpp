@@ -15,6 +15,7 @@
 #include "Engine/Source/Gx/CGxPool.h"
 #include "Engine/Source/Gx/CGxTex.h"
 #include "SXC/Cover/Cover.h"  // SXC: projected textures on the raised covers
+#include "SXC/ModelShader/ProjectedShader.h"  // SXC: retail's projected maths there too
 #include "SXC/Lights/Lights.h"  // SXC: the draw's glow
 #include "SXC/Profiler/Profiler.h"  // SXC: the frame profiler's draw count
 namespace frame     = gxvk::vk::frame;
@@ -453,6 +454,28 @@ bool CGxDeviceVulkan::IDecalOnCover(pipelines::Draw& d, const SXC::Cover::Decal&
         memcpy(&s_pixel[0], &this->m_vertexRegs[6 * 4], 4 * 4 * sizeof(float));   // c6, c7 (decal), c8, c9 (fade)
         d.params[2] = 0.0f;   // modulate, modulate
         d.params[3] = 0.0f;
+
+        // SXC: a retail model's projected batch under our projected-texture shader (SXC::ProjectedShader): retail's maths in
+        // Decal.frag as in Projected.frag. Row 7 the batch's textures (0: the stock stages), rows 8-11 t0's and t1's texture
+        // transforms (u, v; xyz over (u, v, 1)), row 12 the clip (the UV range the projected mesh spans).
+        SXC::ProjectedShader::Batch projected;
+
+        if (SXC::ProjectedShader::Drawing(projected)) {
+            s_pixel[28] = static_cast<float>(projected.textures);
+
+            for (uint32_t k = 0; k < 2; k++) {
+                float* u = &s_pixel[32 + k * 8];
+                float* v = u + 4;
+                u[0] = projected.transform[k][0];
+                u[1] = projected.transform[k][1];
+                u[2] = projected.transform[k][2];
+                v[0] = projected.transform[k][3];
+                v[1] = projected.transform[k][4];
+                v[2] = projected.transform[k][5];
+            }
+
+            memcpy(&s_pixel[48], projected.box, 4 * sizeof(float));
+        }
     }
 
     d.params[1] = static_cast<float>(d.textureMask & 3u);

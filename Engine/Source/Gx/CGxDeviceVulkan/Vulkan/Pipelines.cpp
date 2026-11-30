@@ -293,7 +293,8 @@ namespace gxvk::vk::pipelines
         const bool lit = (draw.fragment == FragmentProgram::Translated && draw.fragmentRecord && draw.fragmentRecord->lights)
                          || draw.fragment == FragmentProgram::Wmo    // SXC: our WMO shader takes our lights
                          || draw.fragment == FragmentProgram::Model  // SXC: and our model shader
-                         || draw.fragment == FragmentProgram::ModelDepth;
+                         || draw.fragment == FragmentProgram::ModelDepth
+                         || draw.fragment == FragmentProgram::Particle;   // SXC: and our particle shader (lit ones take our lamps)
         // Our water (SXC/Water): the scene behind it in set 2, the lights' set 3.
         // SXC: the liquid windows read it too (Vulkan/WmoWindows).
         const bool water = draw.fragment == FragmentProgram::Water || draw.fragment == FragmentProgram::WmoWindow || draw.fragment == FragmentProgram::WmoGlass

@@ -22,6 +22,8 @@ layout(location = 2) in vec2 inTex1;
 layout(location = 3) in vec2 inTex2;
 layout(location = 4) in float inCutoff;
 layout(location = 5) in float inFog;
+layout(location = 6) in vec3 inView;
+layout(location = 7) in vec3 inLight;
 
 layout(location = 0) out vec4 oC0;
 
@@ -35,10 +37,16 @@ layout(std140, set = 1, binding = 0) uniform Regs {
     vec4 v[1024];
 } regs;
 
+#include "Lights.glsl"
 #include "Push.glsl"
 
 void main()
 {
+    // Lit (the emitter is shaded): the stock light with our lamps (Lights.glsl, set 3), the world's up axis as the normal as
+    // the stock records take it; then saturate(colour x light + c29) as they do. First: its derivatives want uniform flow.
+    vec4 lit = LightsModelColor(vec4(inLight, 1.0), vec4(inView, 1.0), vec4(pc.xform[1].xyz, 1.0));
+    vec4 vertexColour = kLit ? clamp(inColor * vec4(lit.rgb, 1.0) + regs.v[29], 0.0, 1.0) : inColor;
+
     vec4 t0 = texture(s0, inTex0);
     vec3 colour;
     float alpha;
@@ -68,8 +76,8 @@ void main()
         discard;
     }
 
-    colour *= pc.xform[0].x * inColor.rgb;
-    alpha = clamp(alpha * inColor.a, 0.0, 1.0);
+    colour *= pc.xform[0].x * vertexColour.rgb;
+    alpha = clamp(alpha * vertexColour.a, 0.0, 1.0);
 
     // The render state's alpha test (the blend mode's key; CM2SceneRender::SetupMaterial).
     if (regs.misc.x > 0.0 && alpha < regs.misc.x)

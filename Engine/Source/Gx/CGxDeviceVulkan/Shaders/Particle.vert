@@ -9,7 +9,7 @@
 //   v30       fog: scale, offset, power  v31..v33       the world x view rows (identity for particles)
 // The colour as the stock records give it: the vertex colour unlit; lit, saturate(colour x saturate(the sun's N.L x c10 +
 // c11) + c29) with N the world's up axis in view space (the push block's second column, CParticleEmitter2's
-// s_particleNormal). The second texture's coordinates come in texcoord1, the third's and the particle's alpha cutoff
+// s_particleNormal) - the light passed on apart, so Particle.frag adds our lamps to it first. The second texture's coordinates come in texcoord1, the third's and the particle's alpha cutoff
 // (EXP2) in the normal (AddVertex).
 
 layout(constant_id = 0) const int  kProgram = 0;   // 0 Particle_Mod, 1 multi-texture
@@ -28,6 +28,8 @@ layout(location = 2) out vec2 outTex1;
 layout(location = 3) out vec2 outTex2;
 layout(location = 4) out float outCutoff;
 layout(location = 5) out float outFog;
+layout(location = 6) out vec3 outView;   // the view-space position (our lights, Particle.frag)
+layout(location = 7) out vec3 outLight;  // lit: the stock light (the sun, the ambient), before the particle's colour
 
 layout(std140, set = 1, binding = 0) uniform Regs {
     vec4 p[16];
@@ -54,17 +56,16 @@ void main()
     outTex1 = inTex1;
     outTex2 = inLayer3.xy;
     outCutoff = inLayer3.z;
+    outView = view.xyz;
+    outColor = inColor;
+    outLight = vec3(1.0);
 
+    // Lit: the stock light; Particle.frag adds our lamps and applies saturate(colour x light + c29).
     if (kLit)
     {
         vec3 up = pc.xform[1].xyz;
         vec3 n = vec3(dot(regs.v[31].xyz, up), dot(regs.v[32].xyz, up), dot(regs.v[33].xyz, up));
         n = dot(n, n) > 0.0 ? normalize(n) : vec3(0.0, 0.0, 1.0);
-        vec3 light = clamp(clamp(dot(-regs.v[12].xyz, n), 0.0, 1.0) * regs.v[10].xyz + regs.v[11].xyz, 0.0, 1.0);
-        outColor = clamp(inColor * vec4(light, 1.0) + regs.v[29], 0.0, 1.0);
-    }
-    else
-    {
-        outColor = inColor;
+        outLight = clamp(clamp(dot(-regs.v[12].xyz, n), 0.0, 1.0) * regs.v[10].xyz + regs.v[11].xyz, 0.0, 1.0);
     }
 }

@@ -461,7 +461,7 @@ uint32_t CGxDeviceVulkan::IShaderPrograms(pipelines::Draw& draw) {
     // view space; it reads the projection (c2-c5), the fog (c30), the stock model light (c10-c12, c28 / c29) and the pixel
     // fog colour (p2), the render state's alpha reference (misc.x). colorMult in the push block's first column.
     SXC::ParticleShader::Batch particleBatch;
-    if (SXC::ParticleShader::Drawing(particleBatch)) {
+    if (SXC::ParticleShader::Drawing(particleBatch) && gxvk::vk::lights::Ready()) {   // our lamps' set 3 (Particle.frag)
         namespace particle = pipelines::particle;
         draw.vertex = pipelines::VertexProgram::Particle;
         draw.fragment = pipelines::FragmentProgram::Particle;

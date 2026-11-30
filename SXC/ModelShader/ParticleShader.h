@@ -12,6 +12,12 @@ namespace SXC::ParticleShader {
     // The setting Model/OurParticleShader.
     bool OurShader();
 
+    // Model/ParticleWind: how strongly our wind (the grass's wind grid, SXC::Grass::WindAt) drifts retail emitters that ask
+    // for dynamic wind (flag 0x80000000; 156 in Seyri's export): the wind's strength (0..1, more in storms) x (1 + gust)
+    // x this, in yd/s^2. Retail's callback scale isn't known. 0 turns it off (they then drift without wind, as their
+    // static wind is ignored under the flag).
+    float ParticleWind();
+
     // Retail's particle program: 0 Particle_Mod (one texture), 1 the multi-texture one (flag 0x10000000: colour t0 x t1, or
     // x t2 too with kThreeColours; alpha t0 x t1 x t2; x2 each, x4 under kColourX4 / kAlphaX4).
     enum Program : uint32_t { kMod = 0, kMultiTexture = 1 };

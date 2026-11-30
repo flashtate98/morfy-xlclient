@@ -25,6 +25,9 @@
 #include "Engine/Source/Tempest/CAaSphere.h"
 #include "Engine/Source/Tempest/CMath.h"
 #include "Engine/Source/Tempest/CRange.h"
+#include "SXC/Grass/Grass.h"                  // SXC: our wind for retail emitters' dynamic wind
+#include "SXC/ModelShader/ParticleShader.h"   // SXC: its strength
+#include "SXC/Log.h"                          // SXC: what the dynamic wind reads
 
 const float CParticleEmitter2::VEL_UPDATE_TIME = 0.033333335f;
 const float CParticleEmitter2::MIN_ZSOURCE = 0.001f;
@@ -2044,6 +2047,7 @@ void CParticleEmitter2::EmitNewParticles(float deltaTime, const C44Matrix& trans
 
     if ((this->m_flags & 0x40) && (this->m_flags & 0x2)) {
         int32_t burst = static_cast<int32_t>(rate);
+        burst = burst < 0 ? 0 : burst;   // SXC: a negative rate emptied the free list (below)
 
         while (this->m_freeList.Count() && burst--) {
             this->EmitParticle(0.0f, transform);
@@ -2064,6 +2068,7 @@ void CParticleEmitter2::EmitNewParticles(float deltaTime, const C44Matrix& trans
         C3Vector position(xform.d0, xform.d1, xform.d2);
         C3Vector delta(position.x - this->m_parentPosition.x, position.y - this->m_parentPosition.y, position.z - this->m_parentPosition.z);
         int32_t count = static_cast<int32_t>(this->m_emitAccumulator + 0.5f);
+        count = count < 0 ? 0 : count;   // SXC: see below
 
         if (this->m_freeList.Count()) {
             while (count--) {
@@ -2086,6 +2091,10 @@ void CParticleEmitter2::EmitNewParticles(float deltaTime, const C44Matrix& trans
         xform.d2 = position.z;
     } else {
         int32_t count = static_cast<int32_t>(this->m_emitAccumulator + 0.5f);
+        // SXC: a negative count (a rate variation past the rate makes the rate, and the accumulator, go below zero: 8dru_
+        // fallingleaves_b01's 1 +- 20 a second) ran `while (count--)` until the free list was empty, every particle at once
+        // - a wall of leaves (Seyri 2026-11-30). None then, as retail (WebWowViewerCpp emits while the sum is above 1).
+        count = count < 0 ? 0 : count;
 
         if (this->m_freeList.Count()) {
             while (count--) {
@@ -2609,6 +2618,39 @@ void CParticleEmitter2::Update(float deltaTime, const C44Matrix& transform, cons
 
     this->m_parentPosition = C3Vector(this->m_xform.d0, this->m_xform.d1, this->m_xform.d2);
     this->UpdateXform(transform, viewPos, frameOfReference);
+
+    // Not in the original: SXC. A retail emitter's dynamic wind (flag 0x80000000: retail's wind callback instead of the
+    // static windVector): our wind where the emitter stands (SXC::Grass::WindAt; Model/ParticleWind), as the drift the
+    // stock MoveParticle adds, turned into the emitter's own space where its particles don't live in the world's.
+    if (this->m_sxcRetail.retail && (this->m_sxcRetail.flags & 0x80000000u)) {
+        float x, y, gust;
+        const float scale = SXC::ParticleShader::ParticleWind();
+        C3Vector wind(0.0f, 0.0f, 0.0f);
+
+        const bool sampled = scale > 0.0f && SXC::Grass::WindAt(transform.d0, transform.d1, x, y, gust);
+
+        // What the first sample read, and again when the grid comes or goes (the grid runs while the mod sends grass motion).
+        static int s_logged = -1;
+        if (static_cast<int>(sampled) != s_logged) {
+            s_logged = static_cast<int>(sampled);
+            SXC::Log("particles: dynamic wind %s at (%.0f, %.0f): wind (%.2f, %.2f), gust %.2f, x %.1f", sampled ? "from the wind grid" : "off (no wind grid: the mod sends no grass motion here, or Model/ParticleWind is 0)",
+                     transform.d0, transform.d1, x, y, gust, scale);
+        }
+
+        if (sampled) {
+            wind = C3Vector(x * scale * (1.0f + gust), y * scale * (1.0f + gust), 0.0f);
+
+            if (!(this->m_flags & 0x200)) {
+                const C44Matrix inverse = this->m_xform.AffineInverse();
+                wind = C3Vector(wind.x * inverse.a0 + wind.y * inverse.b0, wind.x * inverse.a1 + wind.y * inverse.b1, wind.x * inverse.a2 + wind.y * inverse.b2);
+            }
+        }
+
+        this->m_windVectorX = wind.x;
+        this->m_windVectorY = wind.y;
+        this->m_windVectorZ = wind.z;
+        this->m_windTime = 3.4e38f;   // all its life (the static wind's windTime limits it)
+    }
 
     for (uint32_t i = 0; i < this->m_childEmitterCount; i++) {
         this->m_childEmitters[i]->UpdateXform(transform, viewPos, frameOfReference);

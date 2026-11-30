@@ -20,6 +20,13 @@ namespace SXC::ParticleShader {
         return Setting().Get();
     }
 
+    float ParticleWind() {
+        static SXC::Settings::Float s_setting("Model", "ParticleWind", 3.0f, 0.0f, 10.0f, "Particles: dynamic wind strength",
+            "How strongly our wind drifts retail particles that ask for dynamic wind (smoke, embers, leaves): the wind's strength "
+            "x (1 + gust) x this, in yards per second squared. 0 turns it off.");
+        return s_setting.Get();
+    }
+
     void BeginDraw(const Batch& batch) {
         s_drawing = true;
         s_batch = batch;

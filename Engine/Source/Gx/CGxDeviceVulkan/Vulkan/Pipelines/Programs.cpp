@@ -15,8 +15,17 @@ namespace
 {
     using namespace gxvk::vk::pipelines::detail;
 
+    // SXC: FNV-1a over every own module's SPIR-V, in creation order (ProgramsHash; the pipeline cache's key).
+    uint64_t s_programsHash = 14695981039346656037ull;
+
     bool CreateModule(const uint32_t* words, size_t bytes, VkShaderModule& out, const char* what)
     {
+        const uint8_t* data = reinterpret_cast<const uint8_t*>(words);
+        for (size_t i = 0; i < bytes; ++i)
+        {
+            s_programsHash = (s_programsHash ^ data[i]) * 1099511628211ull;
+        }
+
         VkShaderModuleCreateInfo info = {};
         info.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
         info.codeSize = bytes;
@@ -99,8 +108,11 @@ namespace
 
 namespace gxvk::vk::pipelines::detail
 {
+    uint64_t ProgramsHash() { return s_programsHash; }
+
     bool CreatePrograms()
     {
+        s_programsHash = 14695981039346656037ull;
         return CreateModule(kFfVert, sizeof kFfVert, s.vert[static_cast<uint32_t>(VertexProgram::FixedFunction)], "Ff.vert")
             && CreateModule(kUiVert, sizeof kUiVert, s.vert[static_cast<uint32_t>(VertexProgram::Ui)], "Ui.vert")
             && CreateModule(kFfSemVert, sizeof kFfSemVert, s.vert[static_cast<uint32_t>(VertexProgram::FixedFunctionSemantic)], "FfSem.vert")

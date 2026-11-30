@@ -26,7 +26,16 @@ namespace
     /// every session again. Vulkan checks the data's header against the driver and the GPU itself.
     const char* const kCacheFile = "Cache\\vulkan-pipelines.bin";
 
-    std::vector<uint8_t> ReadCacheFile()
+    /// SXC: the file starts with our header: "SXPC", a version, and the hash of our own shader modules (ProgramsHash).
+    /// A file of other modules (our shaders changed), without the header, or past kCacheMaxBytes is dropped and the cache
+    /// starts empty: the driver keeps every pipeline it was given, so the file only grew (111 MB by 2026-11-30, and NVIDIA's
+    /// compiler crashed on a thread of its own twice that day while working through it; set aside, the crash stopped).
+    constexpr uint32_t kCacheMagic = 0x43505853u;   // "SXPC"
+    constexpr uint32_t kCacheVersion = 1;
+    constexpr size_t kCacheHeader = 16;
+    constexpr long kCacheMaxBytes = 96L * 1024L * 1024L;
+
+    std::vector<uint8_t> ReadCacheFile(uint64_t hash)
     {
         std::vector<uint8_t> data;
         FILE* f = std::fopen(kCacheFile, "rb");
@@ -34,17 +43,26 @@ namespace
         std::fseek(f, 0, SEEK_END);
         const long size = std::ftell(f);
         std::fseek(f, 0, SEEK_SET);
-        if (size > 0 && size < 512L * 1024L * 1024L)
+        uint32_t header[4] = {};
+        const bool headed = size > static_cast<long>(kCacheHeader) && std::fread(header, 1, kCacheHeader, f) == kCacheHeader;
+        uint64_t saved = 0;
+        std::memcpy(&saved, &header[2], sizeof saved);
+        if (!headed || header[0] != kCacheMagic || header[1] != kCacheVersion || saved != hash || size > kCacheMaxBytes)
         {
-            data.resize(static_cast<size_t>(size));
-            if (std::fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
+            Write(Info, "vulkan: pipelines: the saved cache (%ld KiB) is dropped: %s", size / 1024,
+                  !headed || header[0] != kCacheMagic ? "an old file without our header"
+                  : header[1] != kCacheVersion ? "another version" : saved != hash ? "our shaders changed" : "too large");
+            std::fclose(f);
+            return data;
         }
+        data.resize(static_cast<size_t>(size) - kCacheHeader);
+        if (std::fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
         std::fclose(f);
         return data;
     }
 
     /// Written to a temporary file first, then moved over the old one (a crash mid-write leaves the old).
-    void WriteCacheFile(const loader::Device& d, VkDevice device, VkPipelineCache cache)
+    void WriteCacheFile(const loader::Device& d, VkDevice device, VkPipelineCache cache, uint64_t hash)
     {
         size_t size = 0;
         if (d.GetPipelineCacheData(device, cache, &size, nullptr) != VK_SUCCESS || !size) return;
@@ -54,7 +72,9 @@ namespace
         const char* const temp = "Cache\\vulkan-pipelines.tmp";
         FILE* f = std::fopen(temp, "wb");
         if (!f) return;
-        const bool written = std::fwrite(data.data(), 1, size, f) == size;
+        uint32_t header[4] = { kCacheMagic, kCacheVersion, 0, 0 };
+        std::memcpy(&header[2], &hash, sizeof hash);
+        const bool written = std::fwrite(header, 1, kCacheHeader, f) == kCacheHeader && std::fwrite(data.data(), 1, size, f) == size;
         std::fclose(f);
         if (written) MoveFileExA(temp, kCacheFile, MOVEFILE_REPLACE_EXISTING);
         Write(Debug, "vulkan: pipelines: cache saved (%u KiB)", static_cast<uint32_t>(size / 1024));
@@ -160,7 +180,7 @@ namespace gxvk::vk::pipelines
 
         // SXC: the last session's cache when there is one (the driver ignores data that isn't its own;
         // one refusing it outright gets an empty cache).
-        const std::vector<uint8_t> saved = ReadCacheFile();
+        const std::vector<uint8_t> saved = ReadCacheFile(ProgramsHash());
         VkPipelineCacheCreateInfo cache = {};
         cache.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
         cache.initialDataSize = saved.size();
@@ -205,7 +225,7 @@ namespace gxvk::vk::pipelines
         memory::DestroyBuffer(s.constant);
         if (s.cache != VK_NULL_HANDLE)
         {
-            WriteCacheFile(d, s.device, s.cache);  // SXC: for the next session (above)
+            WriteCacheFile(d, s.device, s.cache, ProgramsHash());  // SXC: for the next session (above)
             d.DestroyPipelineCache(s.device, s.cache, nullptr);
         }
         DestroyPrograms();

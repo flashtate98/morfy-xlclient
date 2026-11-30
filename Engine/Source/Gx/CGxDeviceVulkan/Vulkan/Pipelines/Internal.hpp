@@ -292,6 +292,8 @@ namespace gxvk::vk::pipelines::detail
 
     // Programs.cpp
     bool CreatePrograms();
+    /// SXC: a hash of the backend's own modules' SPIR-V (after CreatePrograms): the saved pipeline cache's key.
+    uint64_t ProgramsHash();
     bool CreateTerrainModules();  // SXC:
     void DestroyPrograms();
     VkShaderModule VertexModule(const Key& k);

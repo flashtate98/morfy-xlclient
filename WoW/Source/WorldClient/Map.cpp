@@ -86,6 +86,7 @@
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "WoW/Source/Game/GameClient/ProjectTex.h"
 #include "WoW/Source/DB/Rec/TerrainTypeRec.h"
+#include "SXC/Physics/PhysicsWorld.h"  // SXC: a simulated model's world leaves out its own collision mesh
 #include "SXC/Water/Ripples.h"  // SXC: our water ripples itself
 #include "SXC/Wmo/Wmo.h"         // SXC: our WMO shader's extra vertex data, released with a group
 
@@ -4404,6 +4405,11 @@ bool CMap::GetDoodadDefFacets(TSList<CMapBaseObjLink, TSGetExplicitLink<CMapBase
         CMapDoodadDef* def = static_cast<CMapDoodadDef*>(link->m_owner);
 
         if ((def->m_flags & 0x100) || def->m_unkCounter == CMap::s_queryTag || !def->m_model) {
+            continue;
+        }
+
+        // SXC: a simulated model's world leaves out its own collision mesh (a frozen copy of its rest pose; kb: item-physics).
+        if (def->m_model == SXC::PhysicsWorld::IgnoredModel()) {
             continue;
         }
 

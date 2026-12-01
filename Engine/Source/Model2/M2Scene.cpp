@@ -341,6 +341,11 @@ uint32_t CM2Scene::SphereTestModels(const C3Vector& start, const C3Vector& dir, 
             continue;
         }
 
+        // SXC: a simulated body's floor ray leaves out its own model's collision mesh (a frozen copy of its rest pose).
+        if (model == SXC::PhysicsWorld::IgnoredModel()) {
+            continue;
+        }
+
         if (frameCheck && model->m_frameStamp != this->m_frameStamp) {
             if (model->m_hitTestMode != 3 || model->m_attachParent) {
                 continue;
@@ -1795,14 +1800,16 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
         CM2Scene::s_optFlags = optFlags;
     }
 
+    // SXC: the world's triangles around the simulated models, gathered here on the main thread before the bone update splits
+    // over two - and before the new view, in case a query reaches the hit test, whose sphere test takes the ray into the
+    // scene's view and the models' bounds from their m_matrixF4, which hold the view of their last animate.
+    SXC::PhysicsWorld::GatherWorld(this);
+
     CGxMatrixStack& viewStack = g_theGxDevicePtr->m_xforms[GxXform_View];
     this->m_view = viewStack.m_mtx[viewStack.m_level];
     C3Vector move(-cameraPos.x, -cameraPos.y, -cameraPos.z);
     this->m_view.Translate(move);
     this->m_viewInv = this->m_view.Inverse(this->m_view.Determinant());
-
-    // SXC: the floors under the simulated bodies, cast here on the main thread before the bone update splits over two.
-    SXC::PhysicsWorld::ProbeFloors(this);
 
     const SxcClock::time_point sxcBones = SxcClock::now();
 

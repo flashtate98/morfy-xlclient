@@ -126,6 +126,14 @@ struct SimBody {
     struct Capsule { V a, b; float radius; float friction; };
     std::vector<Capsule> shapes;
     float reach = 0.0f;
+    V contactPush;      // how far contacts (the floor, the model's other bodies) moved it this substep
+    V contactTurn;      // and turned it (rotation vector)
+    // The world's triangles near it this frame (indices into the model's), and the contacts it had at rest: how deep into
+    // which triangle it may stay (a handle placed into a wall stays there; it may not go deeper).
+    std::vector<uint32_t> near;
+    struct Allowed { uint32_t triangle; float depth; };
+    std::vector<Allowed> allowed;
+    V stillFrom;        // where it was when the model's still frames began
 };
 
 struct SimJoint {
@@ -152,20 +160,65 @@ struct M2PhysicsModel {
     // Pairs of bodies that collide (one of them dynamic, not joined); `touching` the ones already touching at rest, left out.
     struct Pair { uint32_t a, b; bool touching; };
     std::vector<Pair> pairs;
-    std::vector<M2Physics::FloorProbe> probes;
-    SimBody world;      // the floor's side of a contact: immovable
+    SimBody world;      // the world's side of a contact: immovable
+    // The world's triangles around the model (asked through `query`, gathered on the main thread), in the simulation's
+    // space with their bounds; `lo`..`hi` the box they cover. `checkRest`: the next frame with triangles notes the contacts
+    // already there at rest (each body's `allowed` depths).
+    M2Physics::WorldQuery query;
+    struct Triangle { V a, b, c, n; float d; V lo, hi; };
+    std::vector<Triangle> triangles;
+    V lo, hi;
+    bool haveTriangles = false;
+    bool checkRest = false;
+    bool worldPushed = false;   // a world contact pushed a body this frame
+    // Sleeping (Controls::sleeping): frames the dynamic bodies stayed near stillFrom; asleep, the wind and controls then.
+    uint32_t still = 0;
+    bool asleep = false;
+    V sleepWind;
+    float sleepControls = 0.0f;
+    // The simulation's space: the world's axes, its origin moved to `origin` (the model's root where the simulation last
+    // started). Far from the map's origin (13,000 yd in Kul Tiras) a float resolves only ~1 mm; the bones taken through the
+    // view and back (bone x viewInv, both holding such numbers) came out with a millimetre of noise that changed with the
+    // camera, shaking the bodies. toSim takes a bone matrix (view space) here through the root's own matrices, all small.
+    V origin;
+    C44Matrix toSim, fromSim;
 };
 
 namespace {
 
-// A bone's matrix in the world (the bone matrices are in the scene's view space).
-C44Matrix BoneWorld(const CM2Model* model, uint16_t bone) {
-    return model->m_boneMatrices[bone] * model->m_scene->m_viewInv;
+// The model this one hangs off at the end (itself when it hangs off none): its world transform is exact.
+const CM2Model* RootOf(const CM2Model* model) {
+    while (model->m_attachParent) model = model->m_attachParent;
+    return model;
 }
 
-// The pose of a body on its bone now: its centre of mass in the world, the bone's rotation and scale.
-void PoseFromBone(const CM2Model* model, const SimBody& body, V& x, Q& q, float& scale) {
-    const C44Matrix w = BoneWorld(model, body.bone);
+// The view space -> simulation space frame for this frame: inverse(root's matrixF4) gives the root's model space (no large
+// numbers: matrixF4 = worldTransform x view, the model near the camera), the root's world transform less the origin the rest.
+void UpdateFrame(M2PhysicsModel& s, const CM2Model* model) {
+    const CM2Model* root = RootOf(model);
+    C44Matrix relative = root->m_worldTransform;
+    relative.d0 -= s.origin.x;
+    relative.d1 -= s.origin.y;
+    relative.d2 -= s.origin.z;
+    const C44Matrix& f4 = root->m_matrixF4;
+    s.toSim = f4.Inverse(f4.Determinant()) * relative;
+    s.fromSim = s.toSim.Inverse(s.toSim.Determinant());
+}
+
+// The origin at the root's position now.
+void ResetOrigin(M2PhysicsModel& s, const CM2Model* model) {
+    const C44Matrix& w = RootOf(model)->m_worldTransform;
+    s.origin = V(w.d0, w.d1, w.d2);
+}
+
+// A bone's matrix in the simulation's space (the bone matrices are in the scene's view space).
+C44Matrix BoneSim(const C44Matrix& toSim, const CM2Model* model, uint16_t bone) {
+    return model->m_boneMatrices[bone] * toSim;
+}
+
+// The pose of a body on its bone now: its centre of mass in the simulation's space, the bone's rotation and scale.
+void PoseFromBone(const C44Matrix& toSim, const CM2Model* model, const SimBody& body, V& x, Q& q, float& scale) {
+    const C44Matrix w = BoneSim(toSim, model, body.bone);
     const V r0(w.a0, w.a1, w.a2), r1(w.b0, w.b1, w.b2), r2(w.c0, w.c1, w.c2);
     scale = Length(r0);
     const float inv = scale > 1e-9f ? 1.0f / scale : 1.0f;
@@ -291,6 +344,8 @@ void CollisionShapes(const Data& d, const Body& src, SimBody& b) {
 
 void Build(M2PhysicsModel& s, const CM2Model* model) {
     const Data& d = *s.data;
+    ResetOrigin(s, model);
+    UpdateFrame(s, model);
     s.bodies.assign(d.bodies.size(), SimBody());
     for (size_t i = 0; i < d.bodies.size(); ++i) {
         const Body& src = d.bodies[i];
@@ -302,7 +357,7 @@ void Build(M2PhysicsModel& s, const CM2Model* model) {
         MassOf(d, src, mass, b.centre, inertia);
         if (!b.dynamic) b.centre = V();
         V x; Q q; float scale;
-        PoseFromBone(model, b, x, q, scale);
+        PoseFromBone(s.toSim, model, b, x, q, scale);
         b.scale = scale;
         b.invMass = b.dynamic ? 1.0f / mass : 0.0f;
         const float inertiaScale = src.inertiaScale > 0.0f ? src.inertiaScale : 1.0f;
@@ -351,7 +406,6 @@ void Build(M2PhysicsModel& s, const CM2Model* model) {
             if (!joined) s.pairs.push_back(M2PhysicsModel::Pair{ i, k, false });
         }
     }
-    s.probes.assign(s.bodies.size(), FloorProbe());
     s.old.resize(model->m_shared->m_data->m_bones.m_count);
     s.changed.assign(model->m_shared->m_data->m_bones.m_count, 0);
 }
@@ -397,9 +451,17 @@ float Overlap(const SimBody& a, const SimBody& b) {
 
 // Every body to its bone's pose, at rest.
 void Restart(M2PhysicsModel& s, const CM2Model* model) {
+    const V oldOrigin = s.origin;
+    ResetOrigin(s, model);
+    UpdateFrame(s, model);
+    // The world's triangles are kept in the simulation's space: a new origin (the model moved) asks for them again.
+    if (Length(s.origin - oldOrigin) > 0.0f) {
+        s.haveTriangles = false;
+        s.query.wanted = s.query.ready = false;
+    }
     for (SimBody& b : s.bodies) {
         float scale;
-        PoseFromBone(model, b, b.x, b.q, scale);
+        PoseFromBone(s.toSim, model, b, b.x, b.q, scale);
         b.xPrev = b.fromX = b.toX = b.x;
         b.qPrev = b.fromQ = b.toQ = b.q;
         b.v = b.w = V();
@@ -409,17 +471,21 @@ void Restart(M2PhysicsModel& s, const CM2Model* model) {
     for (M2PhysicsModel::Pair& p : s.pairs) {
         p.touching = Overlap(s.bodies[p.a], s.bodies[p.b]) > 0.0f;
     }
-    for (FloorProbe& probe : s.probes) probe.hit = false;
+    s.checkRest = true;   // the contacts at rest noted again, from this pose
+    s.still = 0;
+    s.asleep = false;
     s.started = true;
     ++s.stats.resets;
 }
 
-// How much of a soft constraint's error one substep takes away: a spring of `hz` (XPBD compliance 1 / (m omega^2), with
-// one pass per substep and lambda starting at 0 each). 0 Hz: rigid.
-float Soft(float hz, float h) {
+// How much of a soft constraint's error one pass takes away: a spring of `hz` (XPBD compliance 1 / (m omega^2), lambda
+// starting at 0 each substep) takes (wh)^2 / (1 + (wh)^2) per substep; spread over `passes` passes so that together they
+// take the same, and the spring keeps its frequency whatever the passes. 0 Hz: rigid.
+float Soft(float hz, float h, uint32_t passes) {
     if (hz <= 0.0f) return 1.0f;
     const float wh = 2.0f * kPi * hz * h;
-    return wh * wh / (1.0f + wh * wh);
+    const float substep = wh * wh / (1.0f + wh * wh);
+    return passes <= 1 ? substep : 1.0f - std::pow(1.0f - substep, 1.0f / static_cast<float>(passes));
 }
 
 // Moves point `ra` of a (from its centre of mass, world) towards point `rb` of b by `d` (= pb - pa) x fraction.
@@ -479,7 +545,7 @@ V FrameError(const SimBody& a, const SimBody& b, const SimJoint& j) {
     return AxisAngle(qa * Conj(qb));
 }
 
-void Solve(M2PhysicsModel& s, float h) {
+void Solve(M2PhysicsModel& s, float h, uint32_t n) {
     const Data& d = *s.data;
     for (const SimJoint& j : s.joints) {
         if (!j.supported) continue;
@@ -497,7 +563,7 @@ void Solve(M2PhysicsModel& s, float h) {
                     if (angle > cone && Length(n) > 0.5f) Angular(a, b, n * (angle - cone), 1.0f);
                 }
                 LimitTwist(a, b, j, v.lowerTwist, v.upperTwist);
-                if (v.motorMode && v.motorTorque > 0.0f) Angular(a, b, FrameError(a, b, j) * -1.0f, Soft(v.motorSpring ? v.motorHz : 1.0f, h));
+                if (v.motorMode && v.motorTorque > 0.0f) Angular(a, b, FrameError(a, b, j) * -1.0f, Soft(v.motorSpring ? v.motorHz : 1.0f, h, n));
                 break;
             }
             case JointRevolute: {
@@ -508,13 +574,13 @@ void Solve(M2PhysicsModel& s, float h) {
                 const float sine = Length(c);
                 if (sine > 1e-6f) Angular(a, b, c * (std::atan2(sine, Dot(za, zb)) / sine), 1.0f);
                 LimitTwist(a, b, j, v.lower, v.upper);
-                if (v.motorMode && v.motorTorque > 0.0f) Angular(a, b, FrameError(a, b, j) * -1.0f, Soft(v.motorSpring ? v.motorHz : 1.0f, h));
+                if (v.motorMode && v.motorTorque > 0.0f) Angular(a, b, FrameError(a, b, j) * -1.0f, Soft(v.motorSpring ? v.motorHz : 1.0f, h, n));
                 break;
             }
             case JointWeld: {
                 const Weld& v = d.welds[j.index];
-                HoldAnchor(a, b, j, Soft(v.linearHz, h));
-                Angular(a, b, FrameError(a, b, j) * -1.0f, Soft(v.angularHz, h));
+                HoldAnchor(a, b, j, Soft(v.linearHz, h, n));
+                Angular(a, b, FrameError(a, b, j) * -1.0f, Soft(v.angularHz, h, n));
                 break;
             }
             case JointSpherical:
@@ -544,8 +610,143 @@ void DampWelds(M2PhysicsModel& s, float h) {
     }
 }
 
-// Contacts, one pass per substep after the joints: the bodies' capsules pushed apart (both sides by their mass, an anchor
-// not at all), and each dynamic body's capsule ends kept above its floor, sliding held back by the shape's friction.
+// The points of a capsule tested against the world: its two ends, and its middle when it's longer than it is wide (a
+// long strand lying across an edge). Body-local.
+struct Samples {
+    V at[3];
+    uint32_t count = 2;
+    explicit Samples(const SimBody::Capsule& k) {
+        at[0] = k.a;
+        at[1] = k.b;
+        if (Length(k.b - k.a) > 2.0f * k.radius) at[count++] = (k.a + k.b) * 0.5f;
+    }
+};
+
+constexpr float kThrough = 0.25f;   // yd behind a surface (past the sphere) still pushed out; deeper is the other side
+
+// How deep a sphere (centre `p`, `radius`) reaches into a triangle's solid side: false if it doesn't, or if its centre
+// lies outside the triangle seen along the normal (a neighbour covers it), or so deep behind it that it's the other side.
+bool TriangleDepth(const M2PhysicsModel::Triangle& t, V p, float radius, float& depth) {
+    const float above = Dot(t.n, p) + t.d;
+    if (above >= radius || above < -(radius + kThrough)) return false;
+    const V q = p - t.n * above;
+    const float e0 = Dot(Cross(t.b - t.a, q - t.a), t.n);
+    const float e1 = Dot(Cross(t.c - t.b, q - t.b), t.n);
+    const float e2 = Dot(Cross(t.a - t.c, q - t.c), t.n);
+    if (!((e0 >= 0.0f && e1 >= 0.0f && e2 >= 0.0f) || (e0 <= 0.0f && e1 <= 0.0f && e2 <= 0.0f))) return false;
+    depth = radius - above;
+    return true;
+}
+
+float AllowedDepth(const SimBody& b, uint32_t triangle) {
+    for (const SimBody::Allowed& a : b.allowed) {
+        if (a.triangle == triangle) return a.depth;
+    }
+    return 0.0f;
+}
+
+// The world's triangles near each dynamic body this frame (its reach, and how far it may move in a frame).
+void FindNear(M2PhysicsModel& s) {
+    for (SimBody& b : s.bodies) {
+        b.near.clear();
+        if (!b.dynamic || !s.haveTriangles) continue;
+        const float r = b.reach + 0.3f;
+        const V lo = b.x - V(r, r, r), hi = b.x + V(r, r, r);
+        for (uint32_t i = 0; i < s.triangles.size(); ++i) {
+            const M2PhysicsModel::Triangle& t = s.triangles[i];
+            if (t.hi.x < lo.x || t.lo.x > hi.x || t.hi.y < lo.y || t.lo.y > hi.y || t.hi.z < lo.z || t.lo.z > hi.z) continue;
+            b.near.push_back(i);
+        }
+    }
+}
+
+// The contacts there in the rest pose (just after a (re)start, nothing stepped yet): each body may stay as deep in those
+// triangles as it is now - a handle placed into a wall isn't pushed out or stretched, but goes no deeper; everything else
+// collides fully. Needs FindNear first.
+void NoteRestContacts(M2PhysicsModel& s) {
+    s.stats.forgiven = 0;
+    for (SimBody& b : s.bodies) {
+        b.allowed.clear();
+        if (!b.dynamic) continue;
+        for (uint32_t index : b.near) {
+            float deepest = 0.0f;
+            for (const SimBody::Capsule& k : b.shapes) {
+                Samples samples(k);
+                for (uint32_t e = 0; e < samples.count; ++e) {
+                    float depth;
+                    if (TriangleDepth(s.triangles[index], b.x + Rotate(b.q, samples.at[e]), k.radius, depth)) deepest = std::max(deepest, depth);
+                }
+            }
+            if (deepest > 0.0f) {
+                b.allowed.push_back(SimBody::Allowed{ index, deepest });
+                ++s.stats.forgiven;
+            }
+        }
+    }
+}
+
+// Takes what the main thread gathered, and asks for a new box when there's none or a body left it. A doodad gathers once.
+void KeepWorld(M2PhysicsModel& s) {
+    if (s.query.ready) {
+        s.query.ready = false;
+        s.triangles.clear();
+        s.triangles.reserve(s.query.triangles.size());
+        for (const WorldTriangle& w : s.query.triangles) {
+            M2PhysicsModel::Triangle t;
+            t.a = V(w.v[0], w.v[1], w.v[2]) - s.origin;
+            t.b = V(w.v[3], w.v[4], w.v[5]) - s.origin;
+            t.c = V(w.v[6], w.v[7], w.v[8]) - s.origin;
+            t.n = Normal(V(w.n[0], w.n[1], w.n[2]));
+            if (Length(t.n) < 0.5f) continue;
+            t.d = -Dot(t.n, t.a);
+            t.lo = V(std::min({ t.a.x, t.b.x, t.c.x }), std::min({ t.a.y, t.b.y, t.c.y }), std::min({ t.a.z, t.b.z, t.c.z }));
+            t.hi = V(std::max({ t.a.x, t.b.x, t.c.x }), std::max({ t.a.y, t.b.y, t.c.y }), std::max({ t.a.z, t.b.z, t.c.z }));
+            s.triangles.push_back(t);
+        }
+        s.query.triangles.clear();
+        s.query.triangles.shrink_to_fit();
+        s.lo = V(s.query.lo[0], s.query.lo[1], s.query.lo[2]) - s.origin;
+        s.hi = V(s.query.hi[0], s.query.hi[1], s.query.hi[2]) - s.origin;
+        s.haveTriangles = true;
+        s.checkRest = true;   // new triangles, new indices: the contacts at rest noted again
+        s.stats.worldTriangles = static_cast<uint32_t>(s.triangles.size());
+        ++s.stats.gathers;
+    }
+    if (s.query.wanted) return;
+    bool inside = s.haveTriangles;
+    V lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
+    for (const SimBody& b : s.bodies) {
+        const float r = b.reach + 0.3f;
+        lo = V(std::min(lo.x, b.x.x - r), std::min(lo.y, b.x.y - r), std::min(lo.z, b.x.z - r));
+        hi = V(std::max(hi.x, b.x.x + r), std::max(hi.y, b.x.y + r), std::max(hi.z, b.x.z + r));
+    }
+    inside = inside && lo.x >= s.lo.x && lo.y >= s.lo.y && lo.z >= s.lo.z && hi.x <= s.hi.x && hi.y <= s.hi.y && hi.z <= s.hi.z;
+    if (inside) return;
+    // A margin, so a swinging or walking model doesn't ask again at once.
+    constexpr float kMargin = 1.5f;
+    const V a = lo - V(kMargin, kMargin, kMargin) + s.origin, b = hi + V(kMargin, kMargin, kMargin) + s.origin;
+    s.query.lo[0] = a.x; s.query.lo[1] = a.y; s.query.lo[2] = a.z;
+    s.query.hi[0] = b.x; s.query.hi[1] = b.y; s.query.hi[2] = b.z;
+    s.query.wanted = true;
+}
+
+// The safety net: the largest distance between a joint's two ends now (yd).
+float WorstGap(const M2PhysicsModel& s) {
+    float worst = 0.0f;
+    for (const SimJoint& j : s.joints) {
+        if (!j.supported) continue;
+        if (j.type == JointWeld && s.data->welds[j.index].linearHz > 0.0f) continue;   // a spring: it may stretch
+        const SimBody& a = s.bodies[j.a];
+        const SimBody& b = s.bodies[j.b];
+        if (!a.dynamic && !b.dynamic) continue;
+        const V pa = a.x + Rotate(a.q, j.fa.origin), pb = b.x + Rotate(b.q, j.fb.origin);
+        worst = std::max(worst, Length(pb - pa));
+    }
+    return worst;
+}
+
+// Contacts, after the joints in each pass: the bodies' capsules pushed apart (both sides by their mass, an anchor not at
+// all), and each dynamic body's capsules against the world's triangles near it.
 void Collide(M2PhysicsModel& s, const Controls& c) {
     if (c.selfCollision) {
         for (const M2PhysicsModel::Pair& p : s.pairs) {
@@ -563,34 +764,55 @@ void Collide(M2PhysicsModel& s, const Controls& c) {
                     if (depth <= 0.0f) continue;
                     const V n = distance > 1e-6f ? between * (1.0f / distance) : V(0, 0, 1);
                     const V pa = ca - n * ka.radius, pb = cb + n * kb.radius;   // the touching surface points
+                    const V beforeA = a.x, beforeB = b.x;
+                    const Q turnA = a.q, turnB = b.q;
                     Positional(a, b, pa - a.x, pb - b.x, n * depth, 1.0f);
+                    a.contactPush = a.contactPush + (a.x - beforeA);
+                    b.contactPush = b.contactPush + (b.x - beforeB);
+                    a.contactTurn = a.contactTurn + AxisAngle(a.q * Conj(turnA));
+                    b.contactTurn = b.contactTurn + AxisAngle(b.q * Conj(turnB));
                 }
             }
         }
     }
-    if (!c.floors) return;
-    for (size_t i = 0; i < s.bodies.size(); ++i) {
-        SimBody& b = s.bodies[i];
-        const FloorProbe& probe = s.probes[i];
-        if (!b.dynamic || !probe.hit) continue;
+    if (!c.floors || !s.haveTriangles) return;
+    for (SimBody& b : s.bodies) {
+        if (!b.dynamic || b.near.empty()) continue;
         for (const SimBody::Capsule& k : b.shapes) {
-            for (const V& end : { k.a, k.b }) {
-                const V r = Rotate(b.q, end) - V(0, 0, k.radius);   // the end's lowest point, from the centre of mass
-                const float depth = probe.floor - (b.x.z + r.z);
-                if (depth <= 0.0f) continue;
-                Positional(b, s.world, r, V(), V(0, 0, depth), 1.0f);
-                // Friction: the point's sliding this substep taken back by the shape's friction (static friction's cheap form).
-                const V now = b.x + Rotate(b.q, end), before = b.xPrev + Rotate(b.qPrev, end);
-                const V slide = V(now.x - before.x, now.y - before.y, 0.0f);
-                const float hold = std::min(1.0f, std::max(0.0f, k.friction));
-                if (hold > 0.0f) Positional(b, s.world, Rotate(b.q, end) - V(0, 0, k.radius), V(), slide * -hold, 1.0f);
+            Samples samples(k);
+            for (uint32_t e = 0; e < samples.count; ++e) {
+                for (uint32_t index : b.near) {
+                    const M2PhysicsModel::Triangle& t = s.triangles[index];
+                    const V point = b.x + Rotate(b.q, samples.at[e]);
+                    float depth;
+                    if (!TriangleDepth(t, point, k.radius, depth)) continue;
+                    depth -= AllowedDepth(b, index);
+                    if (depth <= 0.0f) continue;
+                    // Out along the surface's normal; this push (not the friction below, which must keep slowing it)
+                    // counts towards the push-out cap.
+                    const V r = point - t.n * k.radius - b.x;
+                    const V beforeX = b.x;
+                    const Q beforeQ = b.q;
+                    Positional(b, s.world, r, V(), t.n * depth, 1.0f);
+                    b.contactPush = b.contactPush + (b.x - beforeX);
+                    b.contactTurn = b.contactTurn + AxisAngle(b.q * Conj(beforeQ));
+                    s.worldPushed = true;
+                    // Friction: the point's sliding along the surface this substep taken back by the shape's friction.
+                    const V now = b.x + Rotate(b.q, samples.at[e]), before = b.xPrev + Rotate(b.qPrev, samples.at[e]);
+                    const V moved = now - before;
+                    const V slide = moved - t.n * Dot(moved, t.n);
+                    const float hold = std::min(1.0f, std::max(0.0f, k.friction));
+                    if (hold > 0.0f) Positional(b, s.world, now - t.n * k.radius - b.x, V(), slide * -hold, 1.0f);
+                }
             }
         }
     }
 }
 
-void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, const Controls& c) {
+void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, uint32_t passes, const Controls& c) {
     for (SimBody& b : s.bodies) {
+        b.contactPush = V();
+        b.contactTurn = V();
         if (!b.dynamic) {
             b.xPrev = b.x;
             b.qPrev = b.q;
@@ -610,42 +832,31 @@ void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, const Contr
         if (spin > 0.0f) b.w = b.w * (1.0f / (1.0f + h * spin));
         b.q = Turn(b.q, b.w * h);
     }
-    Solve(s, h);
-    Collide(s, c);
+    for (uint32_t pass = 0; pass < passes; ++pass) {
+        Solve(s, h, passes);
+        Collide(s, c);
+    }
     for (SimBody& b : s.bodies) {
         if (!b.dynamic) continue;
         b.v = (b.x - b.xPrev) * (1.0f / h);
         b.w = AxisAngle(b.q * Conj(b.qPrev)) * (1.0f / h);
+        // A contact's push becomes speed only up to pushOut: a body pressed into the floor or another body (by a joint, or
+        // stuck in it) is moved out but not flung - paper against stone doesn't bounce.
+        // The same for the turn contacts gave it: at most the spin that moves its reach at pushOut.
+        const float push = Length(b.contactPush) / h;
+        if (push > c.pushOut) b.v = b.v - b.contactPush * ((1.0f - c.pushOut / push) / h);
+        const float spin = Length(b.contactTurn) / h, maxSpin = c.pushOut / std::max(b.reach, 0.05f);
+        if (spin > maxSpin) b.w = b.w - b.contactTurn * ((1.0f - maxSpin / spin) / h);
     }
     DampWelds(s, h);
 }
 
-// Where to look for each dynamic body's floor next frame: straight down from above both the body and the model's anchors
-// (a strand that sank below the floor still finds it), to a little under the body's reach.
-void FillProbes(M2PhysicsModel& s) {
-    float top = -1e9f;
-    for (const SimBody& b : s.bodies) {
-        if (!b.dynamic) top = std::max(top, b.x.z);
-    }
-    for (size_t i = 0; i < s.bodies.size(); ++i) {
-        const SimBody& b = s.bodies[i];
-        FloorProbe& p = s.probes[i];
-        p.active = b.dynamic && !b.shapes.empty();
-        if (!p.active) continue;
-        p.x = b.x.x;
-        p.y = b.x.y;
-        p.top = std::max(top, b.x.z) + 0.5f;
-        p.bottom = b.x.z - b.reach - 2.0f;
-    }
-}
-
 // The dynamic bodies' poses into their bones (view space), the bones below them carried along.
 void WriteBones(M2PhysicsModel& s, CM2Model* model) {
-    FillProbes(s);
     const M2Data* data = model->m_shared->m_data;
     const uint32_t count = data->m_bones.m_count;
     std::fill(s.changed.begin(), s.changed.end(), 0);
-    const C44Matrix& view = model->m_scene->m_view;
+    const C44Matrix& fromSim = s.fromSim;
     for (const SimBody& b : s.bodies) {
         if (!b.dynamic || b.bone >= count) continue;
         const V r0 = Rotate(b.q, V(1, 0, 0)) * b.scale, r1 = Rotate(b.q, V(0, 1, 0)) * b.scale, r2 = Rotate(b.q, V(0, 0, 1)) * b.scale;
@@ -653,7 +864,7 @@ void WriteBones(M2PhysicsModel& s, CM2Model* model) {
         const V t = b.x - (r0 * p.x + r1 * p.y + r2 * p.z);
         const C44Matrix world(r0.x, r0.y, r0.z, 0.0f, r1.x, r1.y, r1.z, 0.0f, r2.x, r2.y, r2.z, 0.0f, t.x, t.y, t.z, 1.0f);
         s.old[b.bone] = model->m_boneMatrices[b.bone];
-        model->m_boneMatrices[b.bone] = world * view;
+        model->m_boneMatrices[b.bone] = world * fromSim;
         s.changed[b.bone] = 1;
     }
     for (uint32_t i = 0; i < count; ++i) {
@@ -680,8 +891,31 @@ bool StatsOf(const CM2Model* model, Stats& out) {
     return true;
 }
 
-std::vector<FloorProbe>* FloorProbes(CM2Model* model) {
-    return model && model->m_sxcPhysics && model->m_sxcPhysics->started ? &model->m_sxcPhysics->probes : nullptr;
+WorldQuery* WorldQueryOf(CM2Model* model) {
+    return model && model->m_sxcPhysics && model->m_sxcPhysics->started ? &model->m_sxcPhysics->query : nullptr;
+}
+
+bool WorldTrianglesOf(const CM2Model* model, std::vector<float>& corners, std::vector<uint8_t>& allowed) {
+    corners.clear();
+    allowed.clear();
+    const M2PhysicsModel* s = model ? model->m_sxcPhysics : nullptr;
+    if (!s || !s->started || !s->haveTriangles) return false;
+    std::vector<uint8_t> state(s->triangles.size(), 0);   // 1 near, 2 allowed
+    for (const SimBody& b : s->bodies) {
+        for (uint32_t i : b.near) if (i < state.size()) state[i] = std::max<uint8_t>(state[i], 1);
+        for (const SimBody::Allowed& a : b.allowed) if (a.triangle < state.size()) state[a.triangle] = 2;
+    }
+    for (size_t i = 0; i < state.size(); ++i) {
+        if (!state[i]) continue;
+        const M2PhysicsModel::Triangle& t = s->triangles[i];
+        for (const V& p : { t.a, t.b, t.c }) {
+            corners.push_back(p.x + s->origin.x);
+            corners.push_back(p.y + s->origin.y);
+            corners.push_back(p.z + s->origin.z);
+        }
+        allowed.push_back(state[i] == 2 ? 1 : 0);
+    }
+    return true;
 }
 
 void Release(CM2Model* model) {
@@ -705,12 +939,13 @@ void Simulate(CM2Model* model) {
     }
 
     const uint32_t now = model->m_scene->m_time;
+    UpdateFrame(*s, model);
     for (SimBody& b : s->bodies) {
         if (b.dynamic) continue;
         b.fromX = b.toX;
         b.fromQ = b.toQ;
         float scale;
-        PoseFromBone(model, b, b.toX, b.toQ, scale);
+        PoseFromBone(s->toSim, model, b, b.toX, b.toQ, scale);
     }
 
     float dt = s->started ? static_cast<int32_t>(now - s->lastTime) / 1000.0f : -1.0f;
@@ -725,34 +960,108 @@ void Simulate(CM2Model* model) {
         WriteBones(*s, model);
         return;
     }
+    if (c.floors) KeepWorld(*s);
     if (c.paused) {
         dt = 0.0f;
         if (c.stepRequests != s->stepSeen) dt = 1.0f / 60.0f;
     }
     s->stepSeen = c.stepRequests;
 
+    bool kicked = false;
     if (c.kickModel == model && c.kickCount != s->kickSeen) {
         const float angle = static_cast<float>(c.kickCount) * 2.39996f;   // a new direction each kick
         for (SimBody& b : s->bodies) {
             if (b.dynamic) b.v = b.v + V(std::cos(angle), std::sin(angle), 0.0f) * c.kickSpeed;
         }
+        kicked = true;
     }
     s->kickSeen = c.kickCount;
 
-    if (dt > 0.0f) {
-        V wind;
-        if (c.testWind) {
-            wind = V(std::cos(c.testWindDirection * kDegrees), std::sin(c.testWindDirection * kDegrees), 0.0f) * c.testWindSpeed;
+    V wind;
+    if (c.testWind) {
+        wind = V(std::cos(c.testWindDirection * kDegrees), std::sin(c.testWindDirection * kDegrees), 0.0f) * c.testWindSpeed;
+    } else {
+        const SimBody& first = s->bodies.front();
+        float x, y, gust;
+        if (SXC::Grass::WindAt(first.toX.x + s->origin.x, first.toX.y + s->origin.y, x, y, gust)) wind = V(x, y, 0.0f) * (c.windSpeed * c.wind * (1.0f + gust));
+    }
+
+    // The anchors moved this frame (the model walked, an animation played): the bodies can't be at rest.
+    bool anchorsMoved = false;
+    for (const SimBody& b : s->bodies) {
+        if (b.dynamic) continue;
+        const float turn = std::fabs(b.fromQ.x * b.toQ.x + b.fromQ.y * b.toQ.y + b.fromQ.z * b.toQ.z + b.fromQ.w * b.toQ.w);
+        if (Length(b.toX - b.fromX) > 0.001f || turn < 0.999999f) { anchorsMoved = true; break; }
+    }
+    const float controls = c.gravity + c.drag * 3.0f + c.angularDamping * 7.0f + c.pushOut * 13.0f
+        + static_cast<float>(c.passes * 17 + c.passesOwnWorld * 19) + (c.selfCollision ? 23.0f : 0.0f) + (c.floors ? 29.0f : 0.0f);
+
+    if (s->asleep) {
+        if (!c.sleeping || kicked || anchorsMoved || Length(wind - s->sleepWind) > 0.3f || controls != s->sleepControls) {
+            s->asleep = false;
+            s->still = 0;
         } else {
-            const SimBody& first = s->bodies.front();
-            float x, y, gust;
-            if (SXC::Grass::WindAt(first.toX.x, first.toX.y, x, y, gust)) wind = V(x, y, 0.0f) * (c.windSpeed * c.wind * (1.0f + gust));
+            // Asleep: the bodies hold their place, the anchors their bones'.
+            for (SimBody& b : s->bodies) {
+                if (!b.dynamic) { b.x = b.toX; b.q = b.toQ; }
+            }
+            s->stats.substeps = 0;
+            s->stats.maxSpeed = 0.0f;
+            s->stats.asleep = true;
+            WriteBones(*s, model);
+            return;
         }
+    }
+    s->stats.asleep = false;
+
+    const uint32_t passes = std::max(1u, data->phyt == 4 ? c.passesOwnWorld : c.passes);
+    s->stats.passes = passes;
+
+    if (c.floors) {
+        FindNear(*s);
+        if (s->haveTriangles && s->checkRest) {
+            NoteRestContacts(*s);
+            s->checkRest = false;
+        }
+    }
+
+    if (dt > 0.0f) {
         const V gravity(0.0f, 0.0f, -kGravity * c.gravity);
         const uint32_t steps = std::min(kMaxSubsteps, std::max(1u, static_cast<uint32_t>(std::ceil(dt / std::max(c.substep, 1e-4f)))));
         const float h = dt / steps;
-        for (uint32_t k = 0; k < steps; ++k) Substep(*s, h, (k + 1) / static_cast<float>(steps), gravity, wind, c);
+        s->worldPushed = false;
+        for (uint32_t k = 0; k < steps; ++k) Substep(*s, h, (k + 1) / static_cast<float>(steps), gravity, wind, passes, c);
         s->stats.substeps = steps;
+
+        // The safety net (Seyri's): a joint pulled apart while the world pushed - something the rest contacts didn't catch
+        // fighting a wall - snaps the bodies back to the pose instead of stretching into a line.
+        if (s->worldPushed && WorstGap(*s) > c.gapLimit) {
+            for (SimBody& b : s->bodies) {
+                if (!b.dynamic) continue;
+                float scale;
+                PoseFromBone(s->toSim, model, b, b.x, b.q, scale);
+                b.xPrev = b.x;
+                b.qPrev = b.q;
+                b.v = b.w = V();
+            }
+            ++s->stats.gapResets;
+        }
+
+        // Still or stuck: every dynamic body within stillDistance of where the still frames began, the anchors not moving.
+        bool still = c.sleeping && !anchorsMoved && !kicked && s->still > 0;
+        for (const SimBody& b : s->bodies) {
+            if (still && b.dynamic && Length(b.x - b.stillFrom) > c.stillDistance) still = false;
+        }
+        if (!still) {
+            s->still = 1;
+            for (SimBody& b : s->bodies) b.stillFrom = b.x;
+        } else if (++s->still > c.stillFrames) {
+            s->asleep = true;
+            s->sleepWind = wind;
+            s->sleepControls = controls;
+            ++s->stats.sleeps;
+            for (SimBody& b : s->bodies) b.v = b.w = V();
+        }
     } else {
         // Paused: the anchors still follow their bones; the dynamic bodies hold their place in the world.
         for (SimBody& b : s->bodies) {

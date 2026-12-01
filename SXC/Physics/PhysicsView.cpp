@@ -29,6 +29,7 @@ namespace {
 
     bool g_draw = true;
     bool g_onlySelected = false;
+    bool g_worldTriangles = false;
     bool g_shapes = true;
     bool g_joints = true;
     float g_range = 40.0f;
@@ -443,9 +444,42 @@ namespace {
         ImGui::SetItemTooltip("A model's bodies against each other, except a joint's two (as retail). Hulls are fitted as capsules; "
             "pairs already touching in the pose are left out.");
         ImGui::SameLine();
-        ImGui::Checkbox("floors", &c.floors);
-        ImGui::SetItemTooltip("Simulated bodies stay above the floor under them: terrain, WMOs and M2 collision meshes (one ray per "
-            "body a frame, straight down).");
+        ImGui::Checkbox("world", &c.floors);
+        ImGui::SetItemTooltip("Simulated bodies collide with the world as the player does: terrain, WMOs and other models' collision "
+            "meshes (the model's own left out), pushed out along the surface, no bounce, held by friction. Contacts already there "
+            "at rest (a model placed into a wall) keep their depth instead of being pushed out.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(120.0f);
+        ImGui::SliderFloat("push-out (yd/s)", &c.pushOut, 0.0f, 10.0f, "%.2f");
+        ImGui::SetItemTooltip("The most speed a contact may give a body; the rest of its push only moves it. Low: a body "
+            "pressed into a surface is moved out without being flung.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(100.0f);
+        ImGui::SliderFloat("gap limit (yd)", &c.gapLimit, 0.02f, 1.0f, "%.2f");
+        ImGui::SetItemTooltip("The safety net: a joint pulled further apart than this while the world pushes snaps the model's bodies "
+            "back to the pose.");
+        int passes = static_cast<int>(c.passes), passesOwn = static_cast<int>(c.passesOwnWorld);
+        ImGui::SetNextItemWidth(120.0f);
+        if (ImGui::SliderInt("passes", &passes, 1, 12)) c.passes = static_cast<uint32_t>(passes);
+        ImGui::SetItemTooltip("Passes over the joints and contacts per substep (about 1/120 s). More: chains stretch and bounce less; "
+            "springs keep their frequency.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(120.0f);
+        if (ImGui::SliderInt("passes, PHYT 4", &passesOwn, 1, 12)) c.passesOwnWorld = static_cast<uint32_t>(passesOwn);
+        ImGui::SetItemTooltip("For ragdolls in their own world (PHYT 4: Lorthemar, Rexxar), which retail runs with 12 iterations "
+            "instead of 2.");
+        ImGui::Checkbox("sleep", &c.sleeping);
+        ImGui::SetItemTooltip("A model whose bodies stayed put for a number of frames (at rest, or stuck against a floor that keeps "
+            "pushing back) stops until an anchor moves, the wind changes, a kick comes or a control changes.");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!c.sleeping);
+        int stillFrames = static_cast<int>(c.stillFrames);
+        ImGui::SetNextItemWidth(100.0f);
+        if (ImGui::SliderInt("frames", &stillFrames, 2, 60)) c.stillFrames = static_cast<uint32_t>(stillFrames);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(100.0f);
+        ImGui::SliderFloat("still within (yd)", &c.stillDistance, 0.001f, 0.1f, "%.3f");
+        ImGui::EndDisabled();
         ImGui::SetNextItemWidth(150.0f);
         ImGui::SliderFloat("gravity (x 9.81 m/s)", &c.gravity, 0.0f, 3.0f, "%.2f");
         ImGui::SetNextItemWidth(150.0f);
@@ -488,6 +522,10 @@ namespace SXC::PhysicsView {
         ImGui::Checkbox("joints", &g_joints);
         ImGui::SameLine();
         ImGui::Checkbox("only the selected", &g_onlySelected);
+        ImGui::SameLine();
+        ImGui::Checkbox("world triangles", &g_worldTriangles);
+        ImGui::SetItemTooltip("The selected model's world: grey the triangles near its simulated bodies, red those a body touched "
+            "at rest (allowed that depth, never deeper).");
         ImGui::SetNextItemWidth(200.0f);
         ImGui::SliderFloat("within (yd)", &g_range, 5.0f, 300.0f, "%.0f");
 
@@ -522,6 +560,28 @@ namespace SXC::PhysicsView {
             for (const Found& f : found) {
                 if (!g_onlySelected || f.model == g_selected) {
                     DrawModel(screen, f.model, f.model == g_selected);
+                }
+            }
+
+            // The selected model's world: the triangles near its bodies (grey), those it touched at rest (red: allowed
+            // their depth, never deeper).
+            static std::vector<float> corners;
+            static std::vector<uint8_t> allowed;
+
+            if (g_worldTriangles && g_selected && M2Physics::WorldTrianglesOf(g_selected, corners, allowed)) {
+                for (size_t i = 0; i < allowed.size(); ++i) {
+                    ImVec2 p[3];
+                    bool visible = true;
+
+                    for (int k = 0; k < 3 && visible; ++k) {
+                        const float* c = &corners[i * 9 + k * 3];
+                        visible = screen.At(C3Vector(c[0], c[1], c[2]), p[k]);
+                    }
+
+                    if (visible) {
+                        const ImU32 colour = allowed[i] ? IM_COL32(255, 60, 60, 220) : IM_COL32(200, 200, 200, 110);
+                        screen.draw->AddTriangle(p[0], p[1], p[2], colour, allowed[i] ? 2.0f : 1.0f);
+                    }
                 }
             }
         }
@@ -565,8 +625,11 @@ namespace SXC::PhysicsView {
             M2Physics::Stats stats;
 
             if (M2Physics::StatsOf(g_selected, stats)) {
-                ImGui::TextDisabled("simulation: %u substeps last frame, fastest body %.2f yd/s, %u (re)starts", stats.substeps,
-                    stats.maxSpeed, stats.resets);
+                ImGui::TextDisabled("simulation: %s, %u substeps x %u passes last frame, fastest body %.2f yd/s, %u (re)starts, "
+                    "fell asleep %u times", stats.asleep ? "asleep" : "awake", stats.substeps, stats.passes, stats.maxSpeed,
+                    stats.resets, stats.sleeps);
+                ImGui::TextDisabled("world: %u triangles held (gathered %u times), %u contacts there at rest allowed their depth, "
+                    "%u snaps back from a stretched joint", stats.worldTriangles, stats.gathers, stats.forgiven, stats.gapResets);
                 if (stats.unsupportedJoints) {
                     ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%u joints of a kind not simulated yet (prismatic, distance)", stats.unsupportedJoints);
                 }

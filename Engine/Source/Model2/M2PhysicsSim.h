@@ -2,7 +2,7 @@
 #define ENGINE_SOURCE_MODEL2_M2PHYSICSSIM_H
 
 // Not in the original: SXC. The simulation of retail's model physics (M2Physics::Data; kb: item-physics): rigid bodies on
-// bones, solved by XPBD (position based, substeps of about 1/120 s, one pass each), run once a frame per model at the end
+// bones, solved by XPBD (position based, substeps of about 1/120 s, one or more passes each), run once a frame per model at the end
 // of CM2Model::AnimateMT's bone walk.
 //
 // Bodies of type 0 follow their bone (its matrix this frame, animated or not) and hold the others; dynamic bodies fall,
@@ -12,7 +12,8 @@
 // it on), revolute (anchor, axis, angle limits, motor), weld (anchor and orientation, springs at the file's Hz), spherical
 // (anchor); a limit only where upper > lower, as retail. Prismatic and distance joints aren't simulated yet.
 // Collisions: a model's own bodies with each other except a joint's two (hulls fitted as capsules; pairs already touching
-// at rest left out), and the floor under each dynamic body (terrain, WMOs, M2 collision meshes).
+// at rest left out), and the world's triangles around the model (terrain, WMOs, other models' collision meshes; a contact
+// already there at rest allowed its depth). Contacts never fling: their push gives at most Controls::pushOut of speed.
 //
 // The simulation starts from the bones' pose, and starts again from it after a teleport or a gap of more than half a
 // second (out of view: models aren't animated there).
@@ -38,8 +39,24 @@ struct Controls {
     float drag = 1.0f;              // x the bodies' linearDamping (against the air, which our wind moves)
     float angularDamping = 1.0f;    // x the bodies' angularDamping
     float substep = 1.0f / 120.0f;
+    // Passes over the joints and contacts per substep: chains converge (stretch and bounce less) with more. A model of
+    // PHYT 4 (a ragdoll in its own world, which retail runs with 12 iterations instead of 2) takes `passesOwnWorld`.
+    uint32_t passes = 1;
+    uint32_t passesOwnWorld = 3;
     bool selfCollision = true;      // a model's bodies against each other, except a joint's two (as retail)
-    bool floors = true;             // dynamic bodies kept above the floor under them (terrain, WMOs, M2 collision meshes)
+    // Dynamic bodies against the world's triangles (terrain, WMOs, other models' collision meshes), as the player collides:
+    // pushed out along the surface's normal, no bounce, sliding held back by the shape's friction. A contact already there
+    // at rest (a model placed into a wall) is allowed its depth, not pushed out.
+    bool floors = true;
+    float pushOut = 1.0f;           // yd/s: the most speed a contact may give a body (the rest of its push only moves it)
+    // The safety net: a joint stretched further than this (yd) while the world pushed snaps its model's bodies to the pose.
+    float gapLimit = 0.15f;
+    // Sleeping: a model whose dynamic bodies stayed within `stillDistance` yd of where they were for `stillFrames` frames,
+    // its anchors not moving - at rest, or stuck against a floor that keeps pushing it back - stops until an anchor moves,
+    // the wind changes, a kick comes or the controls change.
+    bool sleeping = true;
+    uint32_t stillFrames = 10;
+    float stillDistance = 0.02f;
     // A kick: the dynamic bodies of `kickModel` get `kickSpeed` yd/s sideways once (kickCount changes).
     const CM2Model* kickModel = nullptr;
     uint32_t kickCount = 0;
@@ -52,21 +69,36 @@ struct Stats {
     uint32_t substeps = 0;
     uint32_t resets = 0;
     uint32_t unsupportedJoints = 0;
+    uint32_t passes = 0;            // per substep
+    uint32_t worldTriangles = 0;    // the world's triangles held around the model
+    uint32_t gathers = 0;           // times they were gathered
+    uint32_t forgiven = 0;          // body-triangle contacts already there at rest, allowed their depth
+    uint32_t gapResets = 0;         // times a joint stretched past the gap limit while the world pushed, and snapped back
     float maxSpeed = 0.0f;          // yd/s, the fastest dynamic body
+    bool asleep = false;
+    uint32_t sleeps = 0;            // times it fell asleep
 };
 bool StatsOf(const CM2Model* model, Stats& out);
 
-// The floor under each dynamic body. The world's hit test isn't for the animate threads, so the simulation leaves a probe
-// per body at the end of its frame (a vertical span over it), the main thread casts them before the next bone update
-// (SXC::PhysicsWorld::ProbeFloors, from CM2Scene's animate) and the simulation keeps the body's shapes above the floor.
-struct FloorProbe {
-    bool active = false;            // a dynamic body's
-    float x = 0, y = 0, top = 0, bottom = 0;
-    bool hit = false;
-    float floor = 0;                // the highest collision surface between top and bottom, where hit
+// The world's collision triangles around a model: terrain, WMOs and other models' collision meshes - the player's own
+// collision query (World::GetFacets, flags 0x100111), the model's own mesh left out. The world's queries aren't for the
+// animate threads, so the simulation asks for a box (wanted) and the main thread gathers it before the next bone update
+// (SXC::PhysicsWorld::GatherWorld, from CM2Scene's animate). Kept until a body leaves the box: a doodad gathers once.
+struct WorldTriangle {
+    float v[9];                     // world space
+    float n[3];                     // the plane's unit normal, out of the solid
 };
-// Null without a simulation (one per body; only dynamic bodies' are active).
-std::vector<FloorProbe>* FloorProbes(CM2Model* model);
+struct WorldQuery {
+    bool wanted = false;            // set by the simulation with the box
+    float lo[3] = {}, hi[3] = {};   // world space
+    bool ready = false;             // set by the main thread: `triangles` hold the box asked for
+    std::vector<WorldTriangle> triangles;
+};
+// Null without a simulation.
+WorldQuery* WorldQueryOf(CM2Model* model);
+// For the panel: the world's triangles near the model's simulated bodies this frame (world space, 9 floats each), and
+// for each whether a body touched it at rest (allowed its depth). False without a simulation.
+bool WorldTrianglesOf(const CM2Model* model, std::vector<float>& corners, std::vector<uint8_t>& allowed);
 
 // The end of AnimateMT's bone walk (the model's CM2Shared has physics).
 void Simulate(CM2Model* model);

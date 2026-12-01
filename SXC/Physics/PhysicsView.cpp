@@ -12,6 +12,7 @@
 #include "Engine/Source/Model2/M2Data.h"
 #include "Engine/Source/Model2/M2Model.h"
 #include "Engine/Source/Model2/M2Physics.h"
+#include "Engine/Source/Model2/M2PhysicsSim.h"
 #include "Engine/Source/Model2/M2Scene.h"
 #include "Engine/Source/Model2/M2Shared.h"
 #include "Engine/Source/Tempest/C44Matrix.h"
@@ -364,7 +365,7 @@ namespace {
 
         if (ImGui::CollapsingHeader("Bodies", ImGuiTreeNodeFlags_DefaultOpen) &&
             ImGui::BeginTable("bodies", 11, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX)) {
-            for (const char* h : { "#", "type", "bone", "flags", "shapes", "x18", "x1c", "drag", "x24", "x28", "x2c" }) ImGui::TableSetupColumn(h);
+            for (const char* h : { "#", "type", "bone", "flags", "shapes", "gravity", "inertia", "lin. damp", "ang. damp", "follow", "hangs off" }) ImGui::TableSetupColumn(h);
             ImGui::TableHeadersRow();
 
             for (size_t i = 0; i < d.bodies.size(); ++i) {
@@ -378,12 +379,12 @@ namespace {
                 std::string shapes;
                 for (uint32_t k = 0; k < b.shapeCount; ++k) { if (k) shapes += ", "; shapes += ShapeName(d.shapes[b.firstShape + k].type); }
                 ImGui::TextUnformatted(shapes.empty() ? "-" : shapes.c_str());
-                ImGui::TableNextColumn(); ImGui::Text("%.3g", b.x18);
-                ImGui::TableNextColumn(); ImGui::Text("%.3g", b.x1c);
-                ImGui::TableNextColumn(); ImGui::Text("%.3g", b.drag);
-                ImGui::TableNextColumn(); ImGui::Text("%.3g", b.x24);
-                ImGui::TableNextColumn(); ImGui::Text("%.3g", b.x28);
-                ImGui::TableNextColumn(); ImGui::Text("0x%X", b.x2c);
+                ImGui::TableNextColumn(); ImGui::Text("%.3g", b.gravityScale);
+                ImGui::TableNextColumn(); ImGui::Text("%.3g", b.inertiaScale);
+                ImGui::TableNextColumn(); ImGui::Text("%.3g", b.linearDamping);
+                ImGui::TableNextColumn(); ImGui::Text("%.3g", b.angularDamping);
+                ImGui::TableNextColumn(); ImGui::Text("%.3g", b.followFactor);
+                ImGui::TableNextColumn(); if (b.attachment & 0x8000) ImGui::TextUnformatted((b.attachment & 0x4000) ? "anchor, root" : "anchor"); else if (b.attachment & 0x4000) ImGui::TextUnformatted("root"); else ImGui::Text("body %u", b.attachment & 0x3FFFu);
             }
 
             ImGui::EndTable();
@@ -420,11 +421,66 @@ namespace {
     }
 }
 
+namespace {
+    // The simulation's controls (M2Physics::Control; session only).
+    void DrawSimulation() {
+        M2Physics::Controls& c = M2Physics::Control();
+        ImGui::SeparatorText("Simulation");
+        ImGui::Checkbox("simulate", &c.enabled);
+        ImGui::SetItemTooltip("Off: the bones keep the animation's pose (the ponytail stands up again).");
+        ImGui::SameLine();
+        ImGui::Checkbox("pause", &c.paused);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!c.paused);
+
+        if (ImGui::Button("step")) {
+            ++c.stepRequests;
+        }
+
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("While paused: one frame of 1/60 s.");
+        ImGui::Checkbox("self-collision", &c.selfCollision);
+        ImGui::SetItemTooltip("A model's bodies against each other, except a joint's two (as retail). Hulls are fitted as capsules; "
+            "pairs already touching in the pose are left out.");
+        ImGui::SameLine();
+        ImGui::Checkbox("floors", &c.floors);
+        ImGui::SetItemTooltip("Simulated bodies stay above the floor under them: terrain, WMOs and M2 collision meshes (one ray per "
+            "body a frame, straight down).");
+        ImGui::SetNextItemWidth(150.0f);
+        ImGui::SliderFloat("gravity (x 9.81 m/s)", &c.gravity, 0.0f, 3.0f, "%.2f");
+        ImGui::SetNextItemWidth(150.0f);
+        ImGui::SliderFloat("linear damping x", &c.drag, 0.0f, 5.0f, "%.2f");
+        ImGui::SetItemTooltip("x each body's linearDamping (Box2D's, per second), against the air: how strongly it follows our wind "
+            "and settles.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(150.0f);
+        ImGui::SliderFloat("spin damping x", &c.angularDamping, 0.0f, 2.0f, "%.2f");
+        ImGui::SetItemTooltip("x each body's angularDamping (Box2D's, per second; 5 or 10 on most).");
+        ImGui::SetNextItemWidth(150.0f);
+        ImGui::SliderFloat("wind x", &c.wind, 0.0f, 5.0f, "%.2f");
+        ImGui::SetItemTooltip("Our wind (the grass's wind grid, 0..1 and its gusts) x this x the speed beside it.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(150.0f);
+        ImGui::SliderFloat("yd/s at strength 1", &c.windSpeed, 0.0f, 30.0f, "%.1f");
+        ImGui::Checkbox("test wind", &c.testWind);
+        ImGui::SetItemTooltip("A fixed wind instead of the grid's (where the mod sends no grass wind, the grid is off).");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!c.testWind);
+        ImGui::SetNextItemWidth(120.0f);
+        ImGui::SliderFloat("direction", &c.testWindDirection, 0.0f, 360.0f, "%.0f deg");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(120.0f);
+        ImGui::SliderFloat("speed (yd/s)", &c.testWindSpeed, 0.0f, 30.0f, "%.1f");
+        ImGui::EndDisabled();
+        ImGui::Separator();
+    }
+}
+
 namespace SXC::PhysicsView {
     void DrawPanel(void*) {
-        ImGui::TextWrapped("Models with physics near you (retail's PFDC / PFID, or a .phys beside the model). Nothing simulates yet: "
-            "this shows what was read, posed by the animation. Blue: bodies moved by their bone's animation; orange: dynamic bodies "
-            "(simulated later); yellow: joints, red where a joint's two ends lie apart.");
+        ImGui::TextWrapped("Models with physics near you (retail's PFDC / PFID, or a .phys beside the model). Blue: bodies that "
+            "follow their bone; orange: simulated bodies; yellow: joints, red where a joint's two ends lie apart.");
+        DrawSimulation();
         ImGui::Checkbox("draw in the world", &g_draw);
         ImGui::SameLine();
         ImGui::Checkbox("shapes", &g_shapes);
@@ -506,6 +562,27 @@ namespace SXC::PhysicsView {
 
         if (g_selected) {
             ImGui::SeparatorText("Selected");
+            M2Physics::Stats stats;
+
+            if (M2Physics::StatsOf(g_selected, stats)) {
+                ImGui::TextDisabled("simulation: %u substeps last frame, fastest body %.2f yd/s, %u (re)starts", stats.substeps,
+                    stats.maxSpeed, stats.resets);
+                if (stats.unsupportedJoints) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%u joints of a kind not simulated yet (prismatic, distance)", stats.unsupportedJoints);
+                }
+            }
+
+            M2Physics::Controls& c = M2Physics::Control();
+
+            if (ImGui::Button("kick it")) {
+                c.kickModel = g_selected;
+                ++c.kickCount;
+            }
+
+            ImGui::SetItemTooltip("Its simulated bodies get a push sideways, a new direction each time.");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(120.0f);
+            ImGui::SliderFloat("kick (yd/s)", &c.kickSpeed, 0.1f, 10.0f, "%.1f");
             DrawDetails(g_selected);
         }
     }

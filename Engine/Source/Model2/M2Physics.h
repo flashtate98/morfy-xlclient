@@ -16,10 +16,12 @@
 
 namespace M2Physics {
 
+// wowdev calls type 0 kinematic (it follows its bone; a body without shapes is one whatever its type) and any type past 1
+// static (unused in shipped files).
 enum BodyType : uint16_t {
     BodyAnimated = 0,   // follows its bone's animation and pushes the others (Lorthemar's legs, chest, head)
     BodyDynamic = 1,    // simulated; drives its bone (bone flag 0x400)
-    BodyKinematic = 2,  // in the format, in none of our models yet
+    BodyKinematic = 2,  // "static" on wowdev; in no shipped file
 };
 
 enum ShapeType : int16_t { ShapeBox = 0, ShapeCapsule = 1, ShapeSphere = 2, ShapeHull = 3 };
@@ -38,10 +40,12 @@ struct Body {
     uint16_t bone = 0;
     float position[3] = { 0, 0, 0 };
     uint32_t firstShape = 0, shapeCount = 0;
-    // BDY2 on: x1c; BDY3 on: the other four floats (meaning unread: kb: item-physics); BDY4: x2c (believed a collision group,
-    // 0x8000 on chains' anchors).
-    float x18 = 1.0f, x1c = 1.0f, drag = 0.0f, x24 = 0.0f, x28 = 0.9f;
-    uint32_t x2c = 0;
+    // Names from wowdev's PHYS page (2026-12-01): BDY2 on gravityScale; BDY3 on inertiaScale and the two dampings (Box2D's:
+    // per second, v *= 1 / (1 + h damping)); BDY4 followFactor (how far a following body moves towards its animated pose each
+    // step, the rest turned into velocity). attachment: 0x8000 = bodies hang off this one, 0x4000 = the ragdoll's root, else
+    // bits 0..13 the body this one hangs off (BDY3 at 0x28, BDY4 at 0x2C).
+    float gravityScale = 1.0f, inertiaScale = 1.0f, linearDamping = 0.0f, angularDamping = 0.0f, followFactor = 0.9f;
+    uint16_t attachment = 0;
 };
 
 struct Shape {

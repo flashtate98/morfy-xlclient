@@ -113,7 +113,7 @@ bool Parse(const uint8_t* bytes, size_t size, Data& out, std::string& error) {
                 b.bone = r.U16(at + 16);
                 b.firstShape = uint32_t(r.I32(at + 20));
                 b.shapeCount = uint32_t(r.I32(at + 24));
-                if (tag == "BDY2") b.x1c = r.F(at + 28);
+                if (tag == "BDY2") b.gravityScale = r.F(at + 28);
             });
         } else if (tag == "BDY3" || tag == "BDY4") {
             ok = Records(r, tag == "BDY3" ? 44 : 48, out.bodies, error, c.tag, [&](size_t at, Body& b) {
@@ -122,8 +122,10 @@ bool Parse(const uint8_t* bytes, size_t size, Data& out, std::string& error) {
                 r.F3(at + 4, b.position);
                 b.firstShape = r.U16(at + 16);
                 b.shapeCount = uint32_t(r.I32(at + 20));
-                b.x18 = r.F(at + 24); b.x1c = r.F(at + 28); b.drag = r.F(at + 32); b.x24 = r.F(at + 36); b.x28 = r.F(at + 40);
-                if (tag == "BDY4") b.x2c = r.U32(at + 44);
+                b.gravityScale = r.F(at + 24); b.inertiaScale = r.F(at + 28);
+                b.linearDamping = r.F(at + 32); b.angularDamping = r.F(at + 36);
+                if (tag == "BDY4") { b.followFactor = r.F(at + 40); b.attachment = r.U16(at + 44); }
+                else b.attachment = r.U16(at + 40);
             });
         } else if (tag == "SHAP" || tag == "SHP2") {
             ok = Records(r, tag == "SHAP" ? 20 : 32, out.shapes, error, c.tag, [&](size_t at, Shape& s) {

@@ -29,6 +29,7 @@
 #include "SXC/Log.h"  // SXC:
 #include "SXC/Lights/Lights.h"  // SXC: the world's lights only on the world's scene
 #include "SXC/ModelShader/ModelShader.h"  // SXC: our model shader keeps a batch's shadow
+#include "SXC/Physics/PhysicsWorld.h"  // SXC: the floors under simulated bodies (kb: item-physics)
 
 // SXC: the mesh IntersectHitTestTriangles is testing, for its out-of-range check and report: set by
 // HitTestGeometry (a skin section) and HitTestCollision (the collision mesh, section -1).
@@ -1799,6 +1800,9 @@ int32_t CM2Scene::Animate(const C3Vector& cameraPos) {
     C3Vector move(-cameraPos.x, -cameraPos.y, -cameraPos.z);
     this->m_view.Translate(move);
     this->m_viewInv = this->m_view.Inverse(this->m_view.Determinant());
+
+    // SXC: the floors under the simulated bodies, cast here on the main thread before the bone update splits over two.
+    SXC::PhysicsWorld::ProbeFloors(this);
 
     const SxcClock::time_point sxcBones = SxcClock::now();
 

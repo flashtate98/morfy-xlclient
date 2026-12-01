@@ -22,6 +22,7 @@
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Model2/M2Cache.h"
 #include "Engine/Source/Model2/M2ModelLight.h"
+#include "Engine/Source/Model2/M2PhysicsSim.h"  // SXC: model physics (kb: item-physics)
 #include "Engine/Source/Model2/M2Scene.h"
 #include "Engine/Source/Services/AsyncFile.h"
 #include "Engine/Source/Services/Camera.h"
@@ -5546,6 +5547,12 @@ void CM2Model::AnimateMT(const C44Matrix* view, const C3Vector& diffuse, const C
         }
     }
 
+    // Not in the original: SXC. The model's physics (kb: item-physics): every bone has this frame's pose now (the bodies
+    // following animated bones too); the simulated bones are written over theirs, their children carried along.
+    if (this->m_shared->m_sxcPhysics) {
+        M2Physics::Simulate(this);
+    }
+
     wxl::seam::M2::AnimateMT::After(this, view, &diffuse, &emissive, alpha, alpha2);
 
     for (uint32_t i = 0; i < data->m_colors.m_count; i++) {
@@ -6652,6 +6659,7 @@ void CM2Model::ProcessCallbacksRecursive() {
 // VERIFY: d96ccadd manual
 // OFFSET: 0x00832640
 CM2Model::~CM2Model() {
+    M2Physics::Release(this);  // SXC: this model's physics simulation (kb: item-physics)
     CM2Model* model30 = this->m_model30;
 
     if (model30 && model30->m_refCount-- == 1) {

@@ -121,6 +121,11 @@ struct SimBody {
     Q q, qPrev;
     V fromX, toX;       // an anchor's pose last frame and now, followed across the substeps
     Q fromQ, toQ;
+    float followFactor = 1.0f;  // the file's: the share of an anchor's way it jumps at once
+    float follow = 1.0f;        // this frame's (fast motion jumps it all)
+    // Attachment (wowdev): a parent's dynamic bodies are carried with it; only a body a parent names is written back.
+    std::vector<uint32_t> children;
+    bool written = false;
     // Its shapes for collisions, as capsules from the centre of mass (body-local, world units): a hull or box fitted
     // along its longest side, a sphere as a capsule of no length. `reach`: how far they reach from the centre.
     struct Capsule { V a, b; float radius; float friction; };
@@ -365,7 +370,45 @@ void Build(M2PhysicsModel& s, const CM2Model* model) {
         b.gravityScale = src.gravityScale;
         b.linearDamping = src.linearDamping;
         b.angularDamping = src.angularDamping;
+        b.followFactor = std::min(1.0f, std::max(0.0f, src.followFactor));
         CollisionShapes(d, src, b);
+    }
+    // Who hangs off whom (wowdev): attachment 0x8000 makes a body a parent; a dynamic body's bits 0..13 name the body it
+    // hangs off, and only a parent's are carried and written back (on a bone flagged 0x400). A file without any parent
+    // (upgraded BODY / BDY2) gets the first following body as one, every later body hanging off it. The ragdoll root flag
+    // (0x4000; carried by the root's motion) occurs in none of our files: taken as no flag.
+    const uint32_t n = static_cast<uint32_t>(d.bodies.size());
+    std::vector<uint8_t> parent(n, 0);
+    std::vector<uint32_t> hangsOff(n, 0xFFFFFFFFu);
+    bool anyParent = false;
+    for (uint32_t i = 0; i < n; ++i) {
+        parent[i] = (d.bodies[i].attachment & 0x8000) && !s.bodies[i].dynamic;
+        anyParent |= parent[i] != 0;
+        hangsOff[i] = d.bodies[i].attachment & 0x3FFF;
+    }
+    s.stats.defaultParent = false;
+    if (!anyParent) {
+        for (uint32_t i = 0; i < n; ++i) {
+            if (s.bodies[i].dynamic) continue;
+            parent[i] = 1;
+            for (uint32_t k = i + 1; k < n; ++k) hangsOff[k] = i;
+            s.stats.defaultParent = true;
+            break;
+        }
+    }
+    const M2Data* bones = model->m_shared->m_data;
+    s.stats.parents = s.stats.carried = s.stats.unwritten = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        s.stats.parents += parent[i];
+        SimBody& b = s.bodies[i];
+        if (!b.dynamic) continue;
+        const uint32_t p = hangsOff[i];
+        if (p < n && p != i && parent[p]) {
+            s.bodies[p].children.push_back(i);
+            b.written = b.bone < bones->m_bones.m_count && (bones->m_bones[b.bone].m_flags & 0x400);
+            ++s.stats.carried;
+        }
+        if (!b.written) ++s.stats.unwritten;
     }
     s.joints.clear();
     s.stats.unsupportedJoints = 0;
@@ -545,7 +588,29 @@ V FrameError(const SimBody& a, const SimBody& b, const SimJoint& j) {
     return AxisAngle(qa * Conj(qb));
 }
 
-void Solve(M2PhysicsModel& s, float h, uint32_t n) {
+// A joint's motor (wowdev): mode (low byte) 1 position - a spring back to the pose at its Hz, its torque capped at the
+// file's maxMotorTorque (Lorthemar's cape hinges: 0.1, next to nothing against the cape's weight); 2 velocity - handled
+// in DampMotors; 0 off. A version 5 joint has no spring values: 1 Hz, damping 0.7 (believed: SHJ2's usual ones).
+struct MotorOf {
+    uint32_t mode = 0;
+    float torque = 0.0f, hz = 1.0f, damping = 0.7f;
+    template <typename T> explicit MotorOf(const T& v) : mode(v.motorMode & 0xFF), torque(v.motorTorque) {
+        if (v.motorSpring) { hz = v.motorHz; damping = v.motorDamping; }
+    }
+};
+
+void PositionMotor(SimBody& a, SimBody& b, const SimJoint& j, const MotorOf& m, float h, uint32_t n, const Controls& c) {
+    if (m.mode != 1 || m.torque <= 0.0f || m.hz <= 0.0f) return;
+    const V phi = FrameError(a, b, j) * -1.0f;
+    const float theta = Length(phi), w = a.invInertia + b.invInertia;
+    if (theta < 1e-7f || w <= 0.0f) return;
+    // XPBD's angular lambda is an impulse x h: a torque tau over the substep gives at most tau h^2, shared by the passes.
+    float lambda = theta * Soft(m.hz, h, n) / w;
+    if (c.motorCap) lambda = std::min(lambda, m.torque * h * h / static_cast<float>(n));
+    Angular(a, b, phi, lambda * w / theta);
+}
+
+void Solve(M2PhysicsModel& s, float h, uint32_t n, const Controls& c) {
     const Data& d = *s.data;
     for (const SimJoint& j : s.joints) {
         if (!j.supported) continue;
@@ -563,18 +628,18 @@ void Solve(M2PhysicsModel& s, float h, uint32_t n) {
                     if (angle > cone && Length(n) > 0.5f) Angular(a, b, n * (angle - cone), 1.0f);
                 }
                 LimitTwist(a, b, j, v.lowerTwist, v.upperTwist);
-                if (v.motorMode && v.motorTorque > 0.0f) Angular(a, b, FrameError(a, b, j) * -1.0f, Soft(v.motorSpring ? v.motorHz : 1.0f, h, n));
+                PositionMotor(a, b, j, MotorOf(v), h, n, c);
                 break;
             }
             case JointRevolute: {
                 const Revolute& v = d.revolutes[j.index];
                 HoldAnchor(a, b, j, 1.0f);
                 const V za = Rotate(a.q, j.fa.axisZ), zb = Rotate(b.q, j.fb.axisZ);
-                const V c = Cross(za, zb);
-                const float sine = Length(c);
-                if (sine > 1e-6f) Angular(a, b, c * (std::atan2(sine, Dot(za, zb)) / sine), 1.0f);
+                const V across = Cross(za, zb);
+                const float sine = Length(across);
+                if (sine > 1e-6f) Angular(a, b, across * (std::atan2(sine, Dot(za, zb)) / sine), 1.0f);
                 LimitTwist(a, b, j, v.lower, v.upper);
-                if (v.motorMode && v.motorTorque > 0.0f) Angular(a, b, FrameError(a, b, j) * -1.0f, Soft(v.motorSpring ? v.motorHz : 1.0f, h, n));
+                PositionMotor(a, b, j, MotorOf(v), h, n, c);
                 break;
             }
             case JointWeld: {
@@ -605,6 +670,28 @@ void DampWelds(M2PhysicsModel& s, float h) {
         if (w <= 0.0f) continue;
         const float k = std::min(1.0f, 2.0f * v.angularDamping * 2.0f * kPi * v.angularHz * h);
         const V relative = (b.w - a.w) * k;
+        a.w = a.w + relative * (a.invInertia / w);
+        b.w = b.w - relative * (b.invInertia / w);
+    }
+}
+
+// The motors' velocity part: a position motor's damping (relative spin taken down by 2 zeta omega h), a velocity motor
+// braking the relative spin to 0 (believed: the file holds no target speed); both within the torque cap (an angular
+// impulse of at most tau h per substep).
+void DampMotors(M2PhysicsModel& s, float h, const Controls& c) {
+    const Data& d = *s.data;
+    for (const SimJoint& j : s.joints) {
+        if (!j.supported || (j.type != JointShoulder && j.type != JointRevolute)) continue;
+        const MotorOf m = j.type == JointShoulder ? MotorOf(d.shoulders[j.index]) : MotorOf(d.revolutes[j.index]);
+        if ((m.mode != 1 && m.mode != 2) || m.torque <= 0.0f) continue;
+        SimBody& a = s.bodies[j.a];
+        SimBody& b = s.bodies[j.b];
+        const float w = a.invInertia + b.invInertia;
+        if (w <= 0.0f) continue;
+        const float k = m.mode == 2 ? 1.0f : std::min(1.0f, 2.0f * m.damping * 2.0f * kPi * m.hz * h);
+        V relative = (b.w - a.w) * k;
+        const float impulse = Length(relative) / w, most = m.torque * h;
+        if (c.motorCap && impulse > most) relative = relative * (most / impulse);
         a.w = a.w + relative * (a.invInertia / w);
         b.w = b.w - relative * (b.invInertia / w);
     }
@@ -809,17 +896,52 @@ void Collide(M2PhysicsModel& s, const Controls& c) {
     }
 }
 
+// How much of its way each anchor jumps at once this frame (wowdev, retail's kinematic follow): its followFactor, raised
+// towards all of it by fast motion - over a quarter of the frame rate (capped at 45) in yd/s, or pi/8 of it in rad/s, ramping
+// to all of it at twice that. Retail steps once a frame, so `dt` is the frame.
+void FollowShares(M2PhysicsModel& s, float dt, const Controls& c) {
+    const float rate = std::min(1.0f / std::max(dt, 1e-4f), 45.0f);
+    for (SimBody& b : s.bodies) {
+        if (b.dynamic) continue;
+        if (!c.follow) { b.follow = 0.0f; continue; }
+        const float f = b.followFactor;
+        auto ramp = [f](float speed, float lo, float hi) {
+            return speed <= lo ? 0.0f : speed > hi ? 1.0f : (speed - lo) / (hi - lo) * (1.0f - f) + f;
+        };
+        const float speed = Length(b.toX - b.fromX) / std::max(dt, 1e-4f);
+        const float spin = Length(AxisAngle(b.toQ * Conj(b.fromQ))) / std::max(dt, 1e-4f);
+        b.follow = std::max({ f, ramp(speed, 0.25f * rate, 0.5f * rate), ramp(spin, kPi / 8.0f * rate, kPi / 4.0f * rate) });
+    }
+}
+
+// The anchors to `t` (0..1) of the frame: their jump at once, the rest swept (wowdev: the gap becomes velocity, which a
+// step then covers). A parent's dynamic bodies are carried by its move rigidly, their velocities kept.
+void MoveAnchors(M2PhysicsModel& s, float t, const Controls& c) {
+    for (SimBody& b : s.bodies) {
+        if (b.dynamic) continue;
+        const V oldX = b.x;
+        const Q oldQ = b.q;
+        b.xPrev = b.x;
+        b.qPrev = b.q;
+        const float u = b.follow + (1.0f - b.follow) * t;
+        b.x = b.fromX + (b.toX - b.fromX) * u;
+        b.q = Nlerp(b.fromQ, b.toQ, u);
+        if (!c.carry || b.children.empty()) continue;
+        const Q turn = Norm(b.q * Conj(oldQ));
+        for (uint32_t i : b.children) {
+            SimBody& d = s.bodies[i];
+            d.x = b.x + Rotate(turn, d.x - oldX);
+            d.q = Norm(turn * d.q);
+        }
+    }
+}
+
 void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, uint32_t passes, const Controls& c) {
+    MoveAnchors(s, t, c);
     for (SimBody& b : s.bodies) {
         b.contactPush = V();
         b.contactTurn = V();
-        if (!b.dynamic) {
-            b.xPrev = b.x;
-            b.qPrev = b.q;
-            b.x = b.fromX + (b.toX - b.fromX) * t;
-            b.q = Nlerp(b.fromQ, b.toQ, t);
-            continue;
-        }
+        if (!b.dynamic) continue;
         b.xPrev = b.x;
         b.qPrev = b.q;
         b.v = b.v + gravity * (b.gravityScale * h);
@@ -833,7 +955,7 @@ void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, uint32_t pa
         b.q = Turn(b.q, b.w * h);
     }
     for (uint32_t pass = 0; pass < passes; ++pass) {
-        Solve(s, h, passes);
+        Solve(s, h, passes, c);
         Collide(s, c);
     }
     for (SimBody& b : s.bodies) {
@@ -849,6 +971,7 @@ void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, uint32_t pa
         if (spin > maxSpin) b.w = b.w - b.contactTurn * ((1.0f - maxSpin / spin) / h);
     }
     DampWelds(s, h);
+    DampMotors(s, h, c);
 }
 
 // The dynamic bodies' poses into their bones (view space), the bones below them carried along.
@@ -858,7 +981,7 @@ void WriteBones(M2PhysicsModel& s, CM2Model* model) {
     std::fill(s.changed.begin(), s.changed.end(), 0);
     const C44Matrix& fromSim = s.fromSim;
     for (const SimBody& b : s.bodies) {
-        if (!b.dynamic || b.bone >= count) continue;
+        if (!b.dynamic || !b.written || b.bone >= count) continue;
         const V r0 = Rotate(b.q, V(1, 0, 0)) * b.scale, r1 = Rotate(b.q, V(0, 1, 0)) * b.scale, r2 = Rotate(b.q, V(0, 0, 1)) * b.scale;
         const V p = b.restPosition + b.centre;
         const V t = b.x - (r0 * p.x + r1 * p.y + r2 * p.z);
@@ -994,7 +1117,8 @@ void Simulate(CM2Model* model) {
         if (Length(b.toX - b.fromX) > 0.001f || turn < 0.999999f) { anchorsMoved = true; break; }
     }
     const float controls = c.gravity + c.drag * 3.0f + c.angularDamping * 7.0f + c.pushOut * 13.0f
-        + static_cast<float>(c.passes * 17 + c.passesOwnWorld * 19) + (c.selfCollision ? 23.0f : 0.0f) + (c.floors ? 29.0f : 0.0f);
+        + static_cast<float>(c.passes * 17 + c.passesOwnWorld * 19) + (c.selfCollision ? 23.0f : 0.0f) + (c.floors ? 29.0f : 0.0f)
+        + (c.carry ? 31.0f : 0.0f) + (c.follow ? 37.0f : 0.0f) + (c.motorCap ? 41.0f : 0.0f);
 
     if (s->asleep) {
         if (!c.sleeping || kicked || anchorsMoved || Length(wind - s->sleepWind) > 0.3f || controls != s->sleepControls) {
@@ -1029,6 +1153,7 @@ void Simulate(CM2Model* model) {
         const V gravity(0.0f, 0.0f, -kGravity * c.gravity);
         const uint32_t steps = std::min(kMaxSubsteps, std::max(1u, static_cast<uint32_t>(std::ceil(dt / std::max(c.substep, 1e-4f)))));
         const float h = dt / steps;
+        FollowShares(*s, dt, c);
         s->worldPushed = false;
         for (uint32_t k = 0; k < steps; ++k) Substep(*s, h, (k + 1) / static_cast<float>(steps), gravity, wind, passes, c);
         s->stats.substeps = steps;
@@ -1063,10 +1188,8 @@ void Simulate(CM2Model* model) {
             for (SimBody& b : s->bodies) b.v = b.w = V();
         }
     } else {
-        // Paused: the anchors still follow their bones; the dynamic bodies hold their place in the world.
-        for (SimBody& b : s->bodies) {
-            if (!b.dynamic) { b.x = b.toX; b.q = b.toQ; }
-        }
+        // Paused: the anchors still follow their bones, carrying their dynamic bodies; the others hold their place.
+        MoveAnchors(*s, 1.0f, c);
         s->stats.substeps = 0;
     }
 

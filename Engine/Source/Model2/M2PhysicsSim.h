@@ -5,7 +5,9 @@
 // bones, solved by XPBD (position based, substeps of about 1/120 s, one or more passes each), run once a frame per model at the end
 // of CM2Model::AnimateMT's bone walk.
 //
-// Bodies of type 0 follow their bone (its matrix this frame, animated or not) and hold the others; dynamic bodies fall,
+// Bodies of type 0 follow their bone (its matrix this frame, animated or not; followFactor of the way at once, the rest swept
+// across the frame) and hold the others; the dynamic bodies hanging off a parent (attachment) are carried with it, keeping
+// their velocities, and only those are written back to their bones (flag 0x400), as retail; dynamic bodies fall,
 // swing (gravity x their gravityScale; Box2D's linear and angular damping, the linear against the air, which our wind
 // moves - retail applies no wind) and write their bones' matrices; the bones below a written bone are carried along.
 // Joints: shoulder (anchor, cone clamped to 10..170 degrees, twist, the motor's pull back to the pose where the file turns
@@ -43,6 +45,16 @@ struct Controls {
     // PHYT 4 (a ragdoll in its own world, which retail runs with 12 iterations instead of 2) takes `passesOwnWorld`.
     uint32_t passes = 1;
     uint32_t passesOwnWorld = 3;
+    // Retail's carry (wowdev PHYS): the dynamic bodies hanging off a parent body (attachment 0x8000) are moved rigidly with
+    // it and keep their velocities - a running, turning character takes his cape along instead of dragging it through the
+    // air. Off: they stay in the world and only the joints pull them (our behaviour until 2026-12-02).
+    bool carry = true;
+    // Retail's followFactor: a following body jumps that share of its way at once and sweeps the rest across the frame
+    // (fast motion jumps it all). Off: it sweeps all of its way.
+    bool follow = true;
+    // Retail's motor torque cap (maxMotorTorque): a joint's motor pulls back to the pose (and damps) with at most the file's
+    // torque. Off: it pulls with its full spring, however heavy the body (our behaviour until 2026-12-02).
+    bool motorCap = true;
     bool selfCollision = true;      // a model's bodies against each other, except a joint's two (as retail)
     // Dynamic bodies against the world's triangles (terrain, WMOs, other models' collision meshes), as the player collides:
     // pushed out along the surface's normal, no bounce, sliding held back by the shape's friction. A contact already there
@@ -72,6 +84,10 @@ struct Stats {
     uint32_t resets = 0;
     uint32_t unsupportedJoints = 0;
     uint32_t passes = 0;            // per substep
+    uint32_t parents = 0;           // bodies others hang off (attachment 0x8000, or the default for files without one)
+    uint32_t carried = 0;           // dynamic bodies hanging off a parent: carried with it, written to their bones
+    uint32_t unwritten = 0;         // dynamic bodies simulated but not written back (no parent names them, or bone without 0x400)
+    bool defaultParent = false;     // the file names no parent: the first following body is it (retail's rule)
     uint32_t worldTriangles = 0;    // the world's triangles held around the model
     uint32_t gathers = 0;           // times they were gathered
     uint32_t forgiven = 0;          // body-triangle contacts already there at rest, allowed their depth

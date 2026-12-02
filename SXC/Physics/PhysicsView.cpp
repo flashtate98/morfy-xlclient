@@ -440,6 +440,18 @@ namespace {
 
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("While paused: one frame of 1/60 s.");
+        ImGui::Checkbox("carry", &c.carry);
+        ImGui::SetItemTooltip("Retail's carry: the bodies hanging off a parent body (Lorthemar's cape off his pelvis, the ponytail "
+            "off his head) move with it rigidly and keep their own velocities. Off: they stay in the world and the joints drag "
+            "them along (a running character yanks his cape).");
+        ImGui::SameLine();
+        ImGui::Checkbox("follow factor", &c.follow);
+        ImGui::SetItemTooltip("Retail's followFactor: a following body jumps that share of its way at once and sweeps the rest "
+            "across the frame (fast motion jumps all of it). Off: it sweeps all of it.");
+        ImGui::SameLine();
+        ImGui::Checkbox("motor torque cap", &c.motorCap);
+        ImGui::SetItemTooltip("Retail's maxMotorTorque: a joint's motor pulls back to the pose with at most the file's torque "
+            "(Lorthemar's cape hinges: 0.1, next to nothing). Off: the full spring, however heavy the body.");
         ImGui::Checkbox("self-collision", &c.selfCollision);
         ImGui::SetItemTooltip("A model's bodies against each other, except a joint's two (as retail). Hulls are fitted as capsules; "
             "pairs already touching in the pose are left out.");
@@ -630,6 +642,9 @@ namespace SXC::PhysicsView {
                     stats.resets, stats.sleeps);
                 ImGui::TextDisabled("world: %u triangles held (gathered %u times), %u contacts there at rest allowed their depth, "
                     "%u snaps back from a stretched joint", stats.worldTriangles, stats.gathers, stats.forgiven, stats.gapResets);
+                ImGui::TextDisabled("attachment: %u parent%s%s, %u bodies carried, %u simulated but not written back",
+                    stats.parents, stats.parents == 1 ? "" : "s", stats.defaultParent ? " (the default: the file names none)" : "",
+                    stats.carried, stats.unwritten);
                 if (stats.unsupportedJoints) {
                     ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%u joints of a kind not simulated yet (prismatic, distance)", stats.unsupportedJoints);
                 }

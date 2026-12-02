@@ -8,8 +8,8 @@
 // Bodies of type 0 follow their bone (its matrix this frame, animated or not; followFactor of the way at once, the rest swept
 // across the frame) and hold the others; the dynamic bodies hanging off a parent (attachment) are carried with it, keeping
 // their velocities, and only those are written back to their bones (flag 0x400), as retail; dynamic bodies fall,
-// swing (gravity x their gravityScale; Box2D's linear and angular damping, the linear against the air, which our wind
-// moves - retail applies no wind) and write their bones' matrices; the bones below a written bone are carried along.
+// swing (retail's gravity x their gravityScale; retail's linear and angular damping, the linear against the air, which
+// our wind moves - retail applies no wind; nothing simulated past retail's 133 yd from the camera) and write their bones' matrices; the bones below a written bone are carried along.
 // Joints: shoulder (anchor, cone clamped to 10..170 degrees, twist, the motor's pull back to the pose where the file turns
 // it on), revolute (anchor, axis, angle limits, motor), weld (anchor and orientation, springs at the file's Hz), spherical
 // (anchor); a limit only where upper > lower, as retail. Prismatic and distance joints aren't simulated yet.
@@ -32,19 +32,25 @@ struct Controls {
     bool enabled = true;
     bool paused = false;
     uint32_t stepRequests = 0;      // while paused: each increment runs one frame of 1/60 s
-    float gravity = 1.0f;           // x 9.81 m/s
+    float gravity = 1.0f;           // x retail's 10 yd/s^2
     float wind = 1.0f;              // x our wind (the grid's 0..1 strength, x 1 + gust) in yd/s per unit (windSpeed)
     float windSpeed = 3.0f;         // yd/s at the grid's strength 1 (retail applies no wind at all: ours stays subtle)
     bool testWind = false;          // a fixed wind instead of the grid's (where the mod sends none)
     float testWindDirection = 0.0f; // degrees, 0 = +x
     float testWindSpeed = 4.0f;     // yd/s
     float drag = 1.0f;              // x the bodies' linearDamping (against the air, which our wind moves)
+    // Retail's damping (wowdev): v x max(0, 1 - h d) per retail step (the frame, at most 1/30 s), spread over our substeps;
+    // at d = 10 and 60 fps 0.83 of the speed is left a frame (Box2D's over our substeps: 0.85). Off: Box2D's 1 / (1 + h d) per substep (ours until 2026-12-02).
+    bool retailDamping = true;
+    // Retail disables physics more than this many yd from the camera; the bones keep their animation there.
+    float range = 133.0f;
     float angularDamping = 1.0f;    // x the bodies' angularDamping
     float substep = 1.0f / 120.0f;
     // Passes over the joints and contacts per substep: chains converge (stretch and bounce less) with more. A model of
     // PHYT 4 (a ragdoll in its own world, which retail runs with 12 iterations instead of 2) takes `passesOwnWorld`.
-    uint32_t passes = 1;
-    uint32_t passesOwnWorld = 3;
+    // Defaults: retail's 2 and 12 position iterations a frame, spread over our ~2 substeps.
+    uint32_t passes = 2;
+    uint32_t passesOwnWorld = 6;
     // Retail's carry (wowdev PHYS): the dynamic bodies hanging off a parent body (attachment 0x8000) are moved rigidly with
     // it and keep their velocities - a running, turning character takes his cape along instead of dragging it through the
     // air. Off: they stay in the world and only the joints pull them (our behaviour until 2026-12-02).
@@ -95,6 +101,7 @@ struct Stats {
     float maxSpeed = 0.0f;          // yd/s, the fastest dynamic body
     bool asleep = false;
     uint32_t sleeps = 0;            // times it fell asleep
+    bool outOfRange = false;        // past Controls::range from the camera: not simulated, the bones animated
 };
 bool StatsOf(const CM2Model* model, Stats& out);
 

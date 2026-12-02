@@ -493,7 +493,16 @@ namespace {
         ImGui::SliderFloat("still within (yd)", &c.stillDistance, 0.001f, 0.1f, "%.3f");
         ImGui::EndDisabled();
         ImGui::SetNextItemWidth(150.0f);
-        ImGui::SliderFloat("gravity (x 9.81 m/s)", &c.gravity, 0.0f, 3.0f, "%.2f");
+        ImGui::SliderFloat("gravity (x 10 yd/s2)", &c.gravity, 0.0f, 3.0f, "%.2f");
+        ImGui::SetItemTooltip("x retail's gravity, 10 yd/s2.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(150.0f);
+        ImGui::SliderFloat("range (yd)", &c.range, 0.0f, 400.0f, "%.0f");
+        ImGui::SetItemTooltip("Past this from the camera a model isn't simulated, its bones animated (retail: 133). 0: everywhere.");
+        ImGui::Checkbox("retail damping", &c.retailDamping);
+        ImGui::SetItemTooltip("Retail's damping: the speed x (1 - frame x damping) each frame (the frame at most 1/30 s), spread "
+            "over the substeps - somewhat stronger than Box2D's, more so at low frame rates. Off: Box2D's 1 / (1 + h x damping) per substep.");
+        ImGui::SameLine();
         ImGui::SetNextItemWidth(150.0f);
         ImGui::SliderFloat("linear damping x", &c.drag, 0.0f, 5.0f, "%.2f");
         ImGui::SetItemTooltip("x each body's linearDamping (Box2D's, per second), against the air: how strongly it follows our wind "
@@ -637,6 +646,7 @@ namespace SXC::PhysicsView {
             M2Physics::Stats stats;
 
             if (M2Physics::StatsOf(g_selected, stats)) {
+                if (stats.outOfRange) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "out of range: not simulated, the bones animated");
                 ImGui::TextDisabled("simulation: %s, %u substeps x %u passes last frame, fastest body %.2f yd/s, %u (re)starts, "
                     "fell asleep %u times", stats.asleep ? "asleep" : "awake", stats.substeps, stats.passes, stats.maxSpeed,
                     stats.resets, stats.sleeps);

@@ -21,7 +21,8 @@ using namespace M2Physics;
 
 constexpr float kPi = 3.14159265f;
 constexpr float kDegrees = kPi / 180.0f;
-constexpr float kGravity = 10.73f;          // 9.81 m/s in yd/s
+constexpr float kGravity = 10.0f;           // retail's (wowdev: (0, 0, -10)), in yd/s^2
+constexpr float kRetailStep = 1.0f / 30.0f; // retail's longest step: below 30 fps its physics slows down
 constexpr float kMaxGap = 0.5f;             // s: a longer gap (out of view, a hitch) starts again from the pose
 constexpr float kTeleport = 5.0f;           // yd an anchor may move in one frame before the simulation starts again
 constexpr uint32_t kMaxSubsteps = 8;
@@ -936,7 +937,16 @@ void MoveAnchors(M2PhysicsModel& s, float t, const Controls& c) {
     }
 }
 
-void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, uint32_t passes, const Controls& c) {
+// How much of a speed damping `d` leaves after one of `steps` substeps of a frame `dt` long: retail's max(0, 1 - h d) with
+// its h (the frame, at most 1/30 s), spread evenly over the substeps; or Box2D's 1 / (1 + h d) per substep.
+float Damping(float d, float dt, uint32_t steps, float h, const Controls& c) {
+    if (d <= 0.0f) return 1.0f;
+    if (!c.retailDamping) return 1.0f / (1.0f + h * d);
+    const float frame = std::max(0.0f, 1.0f - std::min(dt, kRetailStep) * d);
+    return steps <= 1 ? frame : std::pow(frame, 1.0f / static_cast<float>(steps));
+}
+
+void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, uint32_t passes, float dt, uint32_t steps, const Controls& c) {
     MoveAnchors(s, t, c);
     for (SimBody& b : s.bodies) {
         b.contactPush = V();
@@ -945,13 +955,13 @@ void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, uint32_t pa
         b.xPrev = b.x;
         b.qPrev = b.q;
         b.v = b.v + gravity * (b.gravityScale * h);
-        // Box2D's damping (retail's engine takes the file's values as such), against the air: in still air it slows the
-        // body as retail does; our wind (retail has none) moves the air it is damped against.
+        // Damping against the air: in still air it slows the body as retail does; our wind (retail has none) moves the air
+        // it is damped against.
         const float linear = b.linearDamping * c.drag;
-        if (linear > 0.0f) b.v = wind + (b.v - wind) * (1.0f / (1.0f + h * linear));
+        if (linear > 0.0f) b.v = wind + (b.v - wind) * Damping(linear, dt, steps, h, c);
         b.x = b.x + b.v * h;
         const float spin = b.angularDamping * c.angularDamping;
-        if (spin > 0.0f) b.w = b.w * (1.0f / (1.0f + h * spin));
+        if (spin > 0.0f) b.w = b.w * Damping(spin, dt, steps, h, c);
         b.q = Turn(b.q, b.w * h);
     }
     for (uint32_t pass = 0; pass < passes; ++pass) {
@@ -1054,6 +1064,19 @@ void Simulate(CM2Model* model) {
         if (s) s->started = false;   // the bones keep the animation's pose; starts again from it when switched on
         return;
     }
+    // Retail's range: past it from the camera the bones keep their animation; back in range it starts again from the pose.
+    // The bone matrices are in view space: the first body's bone's translation is its distance from the camera.
+    if (c.range > 0.0f && !data->bodies.empty()) {
+        const uint16_t bone = data->bodies.front().bone;
+        if (bone < model->m_shared->m_data->m_bones.m_count) {
+            const C44Matrix& m = model->m_boneMatrices[bone];
+            if (m.d0 * m.d0 + m.d1 * m.d1 + m.d2 * m.d2 > c.range * c.range) {
+                if (s) { s->started = false; s->stats.outOfRange = true; }
+                return;
+            }
+        }
+    }
+    if (s) s->stats.outOfRange = false;
     if (!s || s->data != data) {
         delete s;
         s = model->m_sxcPhysics = new M2PhysicsModel();
@@ -1118,7 +1141,7 @@ void Simulate(CM2Model* model) {
     }
     const float controls = c.gravity + c.drag * 3.0f + c.angularDamping * 7.0f + c.pushOut * 13.0f
         + static_cast<float>(c.passes * 17 + c.passesOwnWorld * 19) + (c.selfCollision ? 23.0f : 0.0f) + (c.floors ? 29.0f : 0.0f)
-        + (c.carry ? 31.0f : 0.0f) + (c.follow ? 37.0f : 0.0f) + (c.motorCap ? 41.0f : 0.0f);
+        + (c.carry ? 31.0f : 0.0f) + (c.follow ? 37.0f : 0.0f) + (c.motorCap ? 41.0f : 0.0f) + (c.retailDamping ? 43.0f : 0.0f);
 
     if (s->asleep) {
         if (!c.sleeping || kicked || anchorsMoved || Length(wind - s->sleepWind) > 0.3f || controls != s->sleepControls) {
@@ -1155,7 +1178,7 @@ void Simulate(CM2Model* model) {
         const float h = dt / steps;
         FollowShares(*s, dt, c);
         s->worldPushed = false;
-        for (uint32_t k = 0; k < steps; ++k) Substep(*s, h, (k + 1) / static_cast<float>(steps), gravity, wind, passes, c);
+        for (uint32_t k = 0; k < steps; ++k) Substep(*s, h, (k + 1) / static_cast<float>(steps), gravity, wind, passes, dt, steps, c);
         s->stats.substeps = steps;
 
         // The safety net (Seyri's): a joint pulled apart while the world pushed - something the rest contacts didn't catch

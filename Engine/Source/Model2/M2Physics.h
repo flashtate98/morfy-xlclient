@@ -40,8 +40,8 @@ struct Body {
     uint16_t bone = 0;
     float position[3] = { 0, 0, 0 };
     uint32_t firstShape = 0, shapeCount = 0;
-    // Names from wowdev's PHYS page (2026-12-01): BDY2 on gravityScale; BDY3 on inertiaScale and the two dampings (Box2D's:
-    // per second, v *= 1 / (1 + h damping)); BDY4 followFactor (how far a following body moves towards its animated pose each
+    // Names from wowdev's PHYS page (2026-12-01): BDY2 on gravityScale; BDY3 on inertiaScale and the two dampings (per
+    // second; retail's engine: v *= max(0, 1 - h damping) per step); BDY4 followFactor (how far a following body moves towards its animated pose each
     // step, the rest turned into velocity). attachment: 0x8000 = bodies hang off this one, 0x4000 = the ragdoll's root, else
     // bits 0..13 the body this one hangs off (BDY3 at 0x28, BDY4 at 0x2C).
     float gravityScale = 1.0f, inertiaScale = 1.0f, linearDamping = 0.0f, angularDamping = 0.0f, followFactor = 0.9f;

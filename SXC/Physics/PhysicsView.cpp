@@ -364,6 +364,14 @@ namespace {
         ImGui::TextDisabled("%s", Summary(d).c_str());
         ImGui::TextDisabled("PHYT %s%u", d.hasPhyt ? "" : "(none) ", d.phyt);
 
+        if (d.phyt == 2) {
+            M2Physics::Stats stats;
+            M2Physics::StatsOf(model, stats);
+            ImGui::TextDisabled("vegetation phantom, PHYV%s: max push %.2f yd, push %.2f a frame, relax %.1f, lean %.2f yd at %.1f, "
+                "within %.2f yd (min distance %.1f squared); %u bones pushed, %u units near", d.hasPhyv ? "" : " (retail's defaults)",
+                d.phyv[0], d.phyv[1], d.phyv[2], d.phyv[3], d.phyv[4], std::sqrt(d.phyv[5]), d.phyv[5], stats.pushedBones, stats.unitsNear);
+        }
+
         if (ImGui::CollapsingHeader("Bodies", ImGuiTreeNodeFlags_DefaultOpen) &&
             ImGui::BeginTable("bodies", 11, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX)) {
             for (const char* h : { "#", "type", "bone", "flags", "shapes", "gravity", "inertia", "lin. damp", "ang. damp", "follow", "hangs off" }) ImGui::TableSetupColumn(h);

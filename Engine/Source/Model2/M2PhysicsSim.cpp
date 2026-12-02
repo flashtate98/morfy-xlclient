@@ -195,6 +195,8 @@ struct M2PhysicsModel {
     struct NearUnit { V from, to; float radius, height, speed; };
     std::vector<NearUnit> units;
     float unitT = 1.0f;
+    // A vegetation phantom (PHYT 2): each bone's push from its pose (simulation space), and its lean along a unit's move.
+    std::vector<V> pushPos, pushVel;
 };
 
 namespace {
@@ -850,6 +852,82 @@ void NearUnits(M2PhysicsModel& s, const CM2Model* model, float dt, const Control
     s.stats.unitsNear = static_cast<uint32_t>(s.units.size());
 }
 
+// A vegetation phantom (PHYT 2; wowdev: no bodies, units moving through it push its bones as PHYV tunes). Wowdev names the
+// six values; how they combine is ours [believed]: every bone below the root is pushed from its pivot while a unit within
+// sqrt(minPushDist) of it moves towards it - away from the unit, posPushAmt a frame at retail's 30 fps (scaled by dt), at
+// most posMaxPush - and leans along the unit's move up to velMaxPush at velSpeed; with no unit near it relaxes back at
+// posRelaxSpeed. Written as a translation (a "distance from its base position"), the bones below carried along.
+void Vegetation(M2PhysicsModel& s, CM2Model* model, float dt, const Controls& c) {
+    const Data& d = *s.data;
+    const M2Data* data = model->m_shared->m_data;
+    const uint32_t count = data->m_bones.m_count;
+    if (s.pushPos.size() != count) {
+        s.pushPos.assign(count, V());
+        s.pushVel.assign(count, V());
+    }
+    if (!s.started) {
+        ResetOrigin(s, model);
+        s.started = true;
+        ++s.stats.resets;
+    }
+    UpdateFrame(s, model);
+    const float maxPush = d.phyv[0], pushAmt = d.phyv[1], relax = d.phyv[2], velMax = d.phyv[3], velSpeed = d.phyv[4];
+    const float minDist2 = d.phyv[5];
+    uint32_t pushed = 0;
+    s.stats.unitsNear = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (data->m_bones[i].m_parentIndex >= count) continue;   // the root stays
+        const C3Vector& pv = data->m_bones[i].m_pivot;
+        const C44Matrix w = BoneSim(s.toSim, model, static_cast<uint16_t>(i));
+        const V base(pv.x * w.a0 + pv.y * w.b0 + pv.z * w.c0 + w.d0, pv.x * w.a1 + pv.y * w.b1 + pv.z * w.c1 + w.d1,
+                     pv.x * w.a2 + pv.y * w.b2 + pv.z * w.c2 + w.d2);
+        bool touched = false, leaning = false;
+        V lean;
+        if (c.unitsPush && dt > 0.0f) {
+            for (const UnitCapsule& u : Units()) {
+                if (u.model == model) continue;
+                const V at = V(u.at[0], u.at[1], u.at[2]) - s.origin;
+                const V axis(at.x, at.y, std::min(std::max(base.z, at.z + u.radius), at.z + std::max(u.radius, u.height - u.radius)));
+                const V off = base - axis;
+                if (Dot(off, off) > minDist2) continue;
+                touched = true;
+                ++s.stats.unitsNear;
+                const V velocity(u.velocity[0], u.velocity[1], 0.0f);
+                const float speed = Length(velocity);
+                if (speed < 0.1f) continue;
+                const V move = velocity * (1.0f / speed);
+                const V away = Normal(V(off.x, off.y, 0.0f));
+                const float towards = std::max(0.0f, Dot(move, away));
+                s.pushPos[i] = s.pushPos[i] + away * (pushAmt * towards * dt * 30.0f);
+                lean = lean + move * velMax;
+                leaning = true;
+            }
+        }
+        const float length = Length(s.pushPos[i]);
+        if (length > maxPush) s.pushPos[i] = s.pushPos[i] * (maxPush / length);
+        if (!touched) s.pushPos[i] = s.pushPos[i] * std::max(0.0f, 1.0f - relax * dt);
+        if (Length(lean) > velMax) lean = Normal(lean) * velMax;
+        s.pushVel[i] = s.pushVel[i] + ((leaning ? lean : V()) - s.pushVel[i]) * std::min(1.0f, (leaning ? velSpeed : relax) * dt);
+        if (Length(s.pushPos[i]) + Length(s.pushVel[i]) > 1e-4f) ++pushed;
+    }
+    s.stats.pushedBones = pushed;
+    // Written: each bone moved by its own push and its parents' (parents come first), through the simulation space's turn
+    // into the view (a translation: the row-vector point p M + o x fromSim's 3x3).
+    std::vector<V> total(count);
+    const C44Matrix& f = s.fromSim;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint16_t parent = data->m_bones[i].m_parentIndex;
+        if (parent >= count) continue;
+        total[i] = s.pushPos[i] + s.pushVel[i] + total[parent];
+        const V& o = total[i];
+        if (Dot(o, o) < 1e-10f) continue;
+        C44Matrix& m = model->m_boneMatrices[i];
+        m.d0 += o.x * f.a0 + o.y * f.b0 + o.z * f.c0;
+        m.d1 += o.x * f.a1 + o.y * f.b1 + o.z * f.c1;
+        m.d2 += o.x * f.a2 + o.y * f.b2 + o.z * f.c2;
+    }
+}
+
 // The safety net: the largest distance between a joint's two ends now (yd).
 float WorstGap(const M2PhysicsModel& s) {
     float worst = 0.0f;
@@ -1141,8 +1219,8 @@ void Simulate(CM2Model* model) {
     }
     // Retail's range: past it from the camera the bones keep their animation; back in range it starts again from the pose.
     // The bone matrices are in view space: the first body's bone's translation is its distance from the camera.
-    if (c.range > 0.0f && !data->bodies.empty()) {
-        const uint16_t bone = data->bodies.front().bone;
+    if (c.range > 0.0f) {
+        const uint16_t bone = data->bodies.empty() ? 0 : data->bodies.front().bone;
         if (bone < model->m_shared->m_data->m_bones.m_count) {
             const C44Matrix& m = model->m_boneMatrices[bone];
             if (m.d0 * m.d0 + m.d1 * m.d1 + m.d2 * m.d2 > c.range * c.range) {
@@ -1157,6 +1235,18 @@ void Simulate(CM2Model* model) {
         s = model->m_sxcPhysics = new M2PhysicsModel();
         s->data = data;
         Build(*s, model);
+    }
+
+    // A vegetation phantom has no bodies: only its push.
+    if (data->phyt == 2 || data->bodies.empty()) {
+        const uint32_t time = model->m_scene->m_time;
+        float frame = s->started ? static_cast<int32_t>(time - s->lastTime) / 1000.0f : 0.0f;
+        if (frame < 0.0f || frame > kMaxGap) frame = 0.0f;
+        if (c.paused) frame = c.stepRequests != s->stepSeen ? 1.0f / 60.0f : 0.0f;
+        s->stepSeen = c.stepRequests;
+        s->lastTime = time;
+        if (data->phyt == 2) Vegetation(*s, model, std::min(frame, kRetailStep), c);
+        return;
     }
 
     const uint32_t now = model->m_scene->m_time;

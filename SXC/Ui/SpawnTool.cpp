@@ -85,8 +85,13 @@ namespace {
 #endif
     }
 
-    // As a game object's WMO (CGGameObject_C's model): waits for the root, snapped into the chunks it covers. A doodad
+    bool IsWmo(const Spawned& sp) {
+        return sp.object && (sp.object->m_type & CMapBaseObj::Type_MapObjDef);
+    }
+
+    // As a game object's model (CGGameObject_C's): a WMO waits for its root; snapped into the chunks it covers. A doodad
     // set past 0 goes in as the game objects' set override (CMapObj::CreateRefs draws set 0, the def's set and those).
+    // An M2 becomes a doodad.
     CMapBaseObj* Create(const Spawned& sp) {
         const int16_t sets[1] = { sp.doodadSet };
         return CWorld::ObjectCreate(sp.path.c_str(), sp.position, sp.facing, 1, sp.snap ? 1 : 0, 0, sp.doodadSet > 0 ? 1 : 0,
@@ -96,6 +101,10 @@ namespace {
     // The WMO's doodad sets by name, for the list's set choice; changing it creates the WMO again with that set (the
     // doodads are made as its groups are).
     void DoodadSetChoice(Spawned& sp) {
+        if (!IsWmo(sp)) {
+            return;
+        }
+
         const CMapObjDef* def = static_cast<const CMapObjDef*>(sp.object);
         const CMapObj* obj = def ? def->m_owner : nullptr;
 
@@ -150,10 +159,11 @@ namespace {
             return;
         }
 
+        // A WMO's root, or a model (CWorld::ObjectCreate makes it a doodad, as a game object's M2).
         const char* dot = std::strrchr(path.c_str(), '.');
 
-        if (!dot || _stricmp(dot, ".wmo") != 0) {
-            g_status = path + ": not a .wmo (the root, not a group)";
+        if (!dot || (_stricmp(dot, ".wmo") != 0 && _stricmp(dot, ".m2") != 0 && _stricmp(dot, ".mdx") != 0)) {
+            g_status = path + ": not a .wmo (the root, not a group) or an .m2";
             return;
         }
 
@@ -199,11 +209,11 @@ namespace SXC::SpawnTool {
         api->snapshot(&s);
 
 
-        ImGui::TextWrapped("A WMO at your feet, facing where you face, until you remove it (or change maps). Path as in "
-            "the archives (world\\wmo\\...\\name.wmo, the root) or a FileDataID.");
+        ImGui::TextWrapped("A WMO or a model (M2, retail or old) at your feet, facing where you face, until you remove it (or "
+            "change maps). Path as in the archives (world\\wmo\\...\\name.wmo, the root; world\\...\\name.m2) or a FileDataID.");
         ImGui::SetNextItemWidth(-1.0f);
 
-        if (ImGui::InputTextWithHint("##wmo", "world\\wmo\\...\\name.wmo or FileDataID", g_input, sizeof(g_input), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        if (ImGui::InputTextWithHint("##wmo", "world\\...\\name.wmo or name.m2, or a FileDataID", g_input, sizeof(g_input), ImGuiInputTextFlags_EnterReturnsTrue)) {
             Spawn();
         }
 
@@ -251,10 +261,16 @@ namespace SXC::SpawnTool {
             }
 
             ImGui::SameLine();
-            const CMapObjDef* def = static_cast<const CMapObjDef*>(sp.object);
-            const CMapObj* obj = def->m_owner;
-            ImGui::Text("%s  (%.0f, %.0f, %.0f)  %s", sp.path.c_str(), sp.position.x, sp.position.y, sp.position.z,
-                obj && obj->m_isGroupLoaded ? "loaded" : "loading...");
+
+            if (IsWmo(sp)) {
+                const CMapObjDef* def = static_cast<const CMapObjDef*>(sp.object);
+                const CMapObj* obj = def->m_owner;
+                ImGui::Text("%s  (%.0f, %.0f, %.0f)  %s", sp.path.c_str(), sp.position.x, sp.position.y, sp.position.z,
+                    obj && obj->m_isGroupLoaded ? "loaded" : "loading...");
+            } else {
+                ImGui::Text("%s  (%.0f, %.0f, %.0f)  model", sp.path.c_str(), sp.position.x, sp.position.y, sp.position.z);
+            }
+
             DoodadSetChoice(sp);
             ImGui::PopID();
         }

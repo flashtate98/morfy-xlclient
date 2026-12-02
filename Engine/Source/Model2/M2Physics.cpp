@@ -189,7 +189,11 @@ bool Parse(const uint8_t* bytes, size_t size, Data& out, std::string& error) {
                 r.F3(at, d.anchorA); r.F3(at + 12, d.anchorB); d.factor = r.F(at + 24);
             });
         }
-        // PHYV and anything newer: not needed by the simulation, skipped.
+        else if (tag == "PHYV" && r.Has(0, 24)) {
+            out.hasPhyv = true;
+            for (int k = 0; k < 6; ++k) out.phyv[k] = r.F(k * 4);   // the first entry (the shipped files hold one)
+        }
+        // Anything newer: not needed by the simulation, skipped.
         if (!ok) return false;
     }
     return true;

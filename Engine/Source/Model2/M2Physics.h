@@ -100,6 +100,10 @@ struct Distance { float anchorA[3] = { 0, 0, 0 }, anchorB[3] = { 0, 0, 0 }; floa
 struct Data {
     int16_t version = 0;
     bool hasPhyt = false; uint32_t phyt = 0;
+    // PHYV (wowdev): a vegetation phantom's push (PHYT 2) - posMaxPush, posPushAmt, posRelaxSpeed, velMaxPush, velSpeed,
+    // minPushDist (squared yd). Retail's values without the chunk.
+    bool hasPhyv = false;
+    float phyv[6] = { 1.25f, 0.25f, 8.0f, 0.1f, 20.0f, 8.0f };
     std::vector<Body> bodies;
     std::vector<Shape> shapes;
     std::vector<Box> boxes;

@@ -18,6 +18,8 @@
 // already there at rest allowed its depth), and the units around as capsules (Controls::unitsPush). Contacts never
 // fling: their push gives at most Controls::pushOut of speed (a unit's: its own speed more).
 //
+// A vegetation phantom (PHYT 2) has no bodies: units near its bones push them from their pose as its PHYV tunes.
+//
 // The simulation starts from the bones' pose, and starts again from it after a teleport or a gap of more than half a
 // second (out of view: models aren't animated there).
 
@@ -108,6 +110,7 @@ struct Stats {
     bool outOfRange = false;        // past Controls::range from the camera: not simulated, the bones animated
     uint32_t unitsNear = 0;         // unit capsules near its bodies this frame (0 when units don't push it)
     uint32_t unitHits = 0;          // body-unit contacts this frame (over every substep and pass)
+    uint32_t pushedBones = 0;       // a vegetation phantom (PHYT 2): bones pushed out of their pose now
 };
 bool StatsOf(const CM2Model* model, Stats& out);
 

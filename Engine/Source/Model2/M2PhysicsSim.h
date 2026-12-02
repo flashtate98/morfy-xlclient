@@ -54,7 +54,9 @@ struct Controls {
     // Sleeping: a model whose dynamic bodies stayed within `stillDistance` yd of where they were for `stillFrames` frames,
     // its anchors not moving - at rest, or stuck against a floor that keeps pushing it back - stops until an anchor moves,
     // the wind changes, a kick comes or the controls change.
-    bool sleeping = true;
+    // Off by default (2026-12-02): it was for bodies stuck against the old floor rays, and it put gently swaying lamps
+    // to sleep (their sway stays within stillDistance; the wind's change rarely wakes them).
+    bool sleeping = false;
     uint32_t stillFrames = 10;
     float stillDistance = 0.02f;
     // A kick: the dynamic bodies of `kickModel` get `kickSpeed` yd/s sideways once (kickCount changes).

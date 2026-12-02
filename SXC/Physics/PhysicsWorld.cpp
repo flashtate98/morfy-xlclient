@@ -11,6 +11,11 @@
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/WorldClient/World.h"
 
+#include "WoW/Source/DB/DBClient/DBClient.h"
+#include "WoW/Source/DB/Rec/CreatureDisplayInfoRec.h"
+#include "WoW/Source/DB/Rec/CreatureModelDataRec.h"
+
+#include <algorithm>
 #include <unordered_map>
 
 namespace {
@@ -47,11 +52,27 @@ namespace {
             return 1;
         }
 
+        // Its size as it is now: the current display's collision box (CreatureModelData) x its scale now (the object's x the
+        // display's). The movement's box won't do: the client sets it from the native display when it recomputes it (not
+        // on a scale change or a morph), and gives most creatures the default player box whatever their size. Mounted, the
+        // movement's height (with the mount) when it's taller. The movement's box where the model data has none.
         const CMovement_C& move = unit->m_movementData;
         M2Physics::UnitCapsule u{};
         u.at[0] = at.x; u.at[1] = at.y; u.at[2] = at.z;
-        u.radius = move.m_collisionRadius > 0.05f ? move.m_collisionRadius : 0.3f;
-        u.height = move.m_collisionHeight > u.radius * 2.0f ? move.m_collisionHeight : u.radius * 2.0f;
+        u.radius = move.m_collisionRadius;
+        u.height = move.m_collisionHeight;
+        const CreatureDisplayInfoRec* display = g_creatureDisplayInfoDB.GetRecord(unit->m_unit->m_unitFieldDisplayid);
+        const CreatureModelDataRec* modelData = display ? g_creatureModelDataDB.GetRecord(display->m_modelID) : nullptr;
+
+        if (modelData && modelData->m_collisionWidth > 0.01f && modelData->m_collisionHeight > 0.01f) {
+            const float scale = unit->GetScale() * unit->GetModelScale(display, modelData);
+            u.radius = modelData->m_collisionWidth * scale * 0.5f;
+            const float height = modelData->m_collisionHeight * scale;
+            u.height = unit->IsMounted() ? std::max(height, move.m_collisionHeight) : height;
+        }
+
+        u.radius = u.radius > 0.05f ? u.radius : 0.3f;
+        u.height = u.height > u.radius * 2.0f ? u.height : u.radius * 2.0f;
         u.model = unit->GetObjectModel();
 
         // Its velocity from its move since last frame (none after a gap or a jump of more than 10 yd: a teleport).

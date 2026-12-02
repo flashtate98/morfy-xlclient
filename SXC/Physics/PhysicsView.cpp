@@ -472,6 +472,10 @@ namespace {
             ImGui::SetItemTooltip("Players and creatures as capsules (their collision radius and height) pushing the bodies of "
                 "models attached to nothing. Retail does it for PHYT 0 / 1 models only (the lamps); 'every loose model' adds the "
                 "mops and scrolls. A push gives at most the unit's own speed (and the push-out more).");
+            ImGui::SameLine();
+            ImGui::Checkbox("grazing", &c.unitFriction);
+            ImGui::SetItemTooltip("Friction against units: a body brushed past is dragged a little along the unit's move (by its "
+                "shape's friction) instead of only sliding off the capsule.");
         }
         ImGui::SameLine();
         ImGui::Checkbox("world", &c.floors);
@@ -672,9 +676,10 @@ namespace SXC::PhysicsView {
                     "%u snaps back from a stretched joint", stats.worldTriangles, stats.gathers, stats.forgiven, stats.gapResets);
                 ImGui::TextDisabled("units: %u near its bodies, %u contacts last frame (all units gathered: %u)", stats.unitsNear,
                     stats.unitHits, unsigned(M2Physics::Units().size()));
-                ImGui::TextDisabled("attachment: %u parent%s%s, %u bodies carried, %u simulated but not written back",
+                ImGui::TextDisabled("attachment: %u parent%s%s, %u bodies carried%s, %u simulated but not written back",
                     stats.parents, stats.parents == 1 ? "" : "s", stats.defaultParent ? " (the default: the file names none)" : "",
-                    stats.carried, stats.unwritten);
+                    stats.carried, stats.root >= 0 ? " by the root's motion" : "", stats.unwritten);
+                if (stats.root >= 0) ImGui::TextDisabled("ragdoll root (0x4000): body %d", stats.root);
                 if (stats.unsupportedJoints) {
                     ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%u joints of a kind not simulated yet (prismatic, distance)", stats.unsupportedJoints);
                 }

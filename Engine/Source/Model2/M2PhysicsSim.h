@@ -68,6 +68,9 @@ struct Controls {
     // Units (players and creatures) as capsules pushing the bodies of models not attached to anything: 0 off, 1 retail's
     // (models of PHYT 0 / 1 only: the lamps), 2 every loose model (the mops and scrolls too). A unit's own model never.
     uint32_t unitsPush = 1;
+    // Friction against units (grazing): a body brushed past is dragged a little along the unit's move, by its shape's
+    // friction (our addition; within the unit-speed cap).
+    bool unitFriction = true;
     // Dynamic bodies against the world's triangles (terrain, WMOs, other models' collision meshes), as the player collides:
     // pushed out along the surface's normal, no bounce, sliding held back by the shape's friction. A contact already there
     // at rest (a model placed into a wall) is allowed its depth, not pushed out.
@@ -100,6 +103,7 @@ struct Stats {
     uint32_t carried = 0;           // dynamic bodies hanging off a parent: carried with it, written to their bones
     uint32_t unwritten = 0;         // dynamic bodies simulated but not written back (no parent names them, or bone without 0x400)
     bool defaultParent = false;     // the file names no parent: the first following body is it (retail's rule)
+    int32_t root = -1;              // the ragdoll root (0x4000) carrying every carried body by its motion; -1: none
     uint32_t worldTriangles = 0;    // the world's triangles held around the model
     uint32_t gathers = 0;           // times they were gathered
     uint32_t forgiven = 0;          // body-triangle contacts already there at rest, allowed their depth
@@ -136,7 +140,7 @@ WorldQuery* WorldQueryOf(CM2Model* model);
 struct UnitCapsule {
     float at[3];                    // the unit's feet
     float velocity[3];              // yd/s, from its move since last frame
-    float radius, height;           // its movement's collision radius and height
+    float radius, height;           // its current display's collision box at its current scale
     const CM2Model* model;          // its own model (never pushed by itself)
 };
 std::vector<UnitCapsule>& Units();

@@ -195,8 +195,11 @@ struct M2PhysicsModel {
     struct NearUnit { V from, to; float radius, height, speed; };
     std::vector<NearUnit> units;
     float unitT = 1.0f;
+    float unitStepT = 1.0f; // one substep's share of the frame
     // A vegetation phantom (PHYT 2): each bone's push from its pose (simulation space), and its lean along a unit's move.
     std::vector<V> pushPos, pushVel;
+    // The ragdoll's root (a following body flagged 0x4000) whose motion carries every carried body; none: past the bodies.
+    uint32_t root = 0xFFFFFFFFu;
 };
 
 namespace {
@@ -386,12 +389,16 @@ void Build(M2PhysicsModel& s, const CM2Model* model) {
     // Who hangs off whom (wowdev): attachment 0x8000 makes a body a parent; a dynamic body's bits 0..13 name the body it
     // hangs off, and only a parent's are carried and written back (on a bone flagged 0x400). A file without any parent
     // (upgraded BODY / BDY2) gets the first following body as one, every later body hanging off it. The ragdoll root flag
-    // (0x4000; carried by the root's motion) occurs in none of our files: taken as no flag.
+    // (0x4000, also 0xC000 with 0x8000): the first following body with it carries the model's carried bodies by its motion
+    // [believed: wowdev doesn't say more; a dynamic body with it isn't used - it would carry the ragdoll by its own
+    // simulated motion]. None of our files has it.
     const uint32_t n = static_cast<uint32_t>(d.bodies.size());
     std::vector<uint8_t> parent(n, 0);
     std::vector<uint32_t> hangsOff(n, 0xFFFFFFFFu);
     bool anyParent = false;
+    s.root = 0xFFFFFFFFu;
     for (uint32_t i = 0; i < n; ++i) {
+        if ((d.bodies[i].attachment & 0x4000) && !s.bodies[i].dynamic && s.root >= n) s.root = i;
         parent[i] = (d.bodies[i].attachment & 0x8000) && !s.bodies[i].dynamic;
         anyParent |= parent[i] != 0;
         hangsOff[i] = d.bodies[i].attachment & 0x3FFF;
@@ -408,6 +415,7 @@ void Build(M2PhysicsModel& s, const CM2Model* model) {
     }
     const M2Data* bones = model->m_shared->m_data;
     s.stats.parents = s.stats.carried = s.stats.unwritten = 0;
+    s.stats.root = s.root < n ? static_cast<int32_t>(s.root) : -1;
     for (uint32_t i = 0; i < n; ++i) {
         s.stats.parents += parent[i];
         SimBody& b = s.bodies[i];
@@ -994,6 +1002,16 @@ void Collide(M2PhysicsModel& s, const Controls& c) {
                 const V beforeX = b.x;
                 const Q beforeQ = b.q;
                 Positional(b, s.world, cb - n * k.radius - b.x, V(), n * depth, 1.0f);
+                // Friction (grazing): the contact point's sliding along the capsule, against the unit's own move this
+                // substep, taken back by the shape's friction - a body brushed past is dragged along a little.
+                if (c.unitFriction) {
+                    const float hold = std::min(1.0f, std::max(0.0f, k.friction));
+                    const V local = Rotate(Conj(beforeQ), cb - beforeX);
+                    const V now = b.x + Rotate(b.q, local), before = b.xPrev + Rotate(b.qPrev, local);
+                    const V moved = (now - before) - (u.to - u.from) * s.unitStepT;
+                    const V slide = moved - n * Dot(moved, n);
+                    if (hold > 0.0f && Dot(slide, slide) > 1e-12f) Positional(b, s.world, now - n * k.radius - b.x, V(), slide * -hold, 1.0f);
+                }
                 b.unitPush = b.unitPush + (b.x - beforeX);
                 b.unitTurn = b.unitTurn + AxisAngle(b.q * Conj(beforeQ));
                 b.unitSpeed = std::max(b.unitSpeed, u.speed);
@@ -1055,21 +1073,25 @@ void FollowShares(M2PhysicsModel& s, float dt, const Controls& c) {
 
 // The anchors to `t` (0..1) of the frame: their jump at once, the rest swept (wowdev: the gap becomes velocity, which a
 // step then covers). A parent's dynamic bodies are carried by its move rigidly, their velocities kept.
+// With a ragdoll root (attachment 0x4000 on a following body), every carried body moves by the root's motion instead of its
+// parent's (wowdev: "by the root's motion if the ragdoll has a root, otherwise by the parent's own").
 void MoveAnchors(M2PhysicsModel& s, float t, const Controls& c) {
     for (SimBody& b : s.bodies) {
         if (b.dynamic) continue;
-        const V oldX = b.x;
-        const Q oldQ = b.q;
         b.xPrev = b.x;
         b.qPrev = b.q;
         const float u = b.follow + (1.0f - b.follow) * t;
         b.x = b.fromX + (b.toX - b.fromX) * u;
         b.q = Nlerp(b.fromQ, b.toQ, u);
-        if (!c.carry || b.children.empty()) continue;
-        const Q turn = Norm(b.q * Conj(oldQ));
+    }
+    if (!c.carry) return;
+    for (const SimBody& b : s.bodies) {
+        if (b.dynamic || b.children.empty()) continue;
+        const SimBody& mover = s.root < s.bodies.size() ? s.bodies[s.root] : b;
+        const Q turn = Norm(mover.q * Conj(mover.qPrev));
         for (uint32_t i : b.children) {
             SimBody& d = s.bodies[i];
-            d.x = b.x + Rotate(turn, d.x - oldX);
+            d.x = mover.x + Rotate(turn, d.x - mover.xPrev);
             d.q = Norm(turn * d.q);
         }
     }
@@ -1087,6 +1109,7 @@ float Damping(float d, float dt, uint32_t steps, float h, const Controls& c) {
 void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, uint32_t passes, float dt, uint32_t steps, const Controls& c) {
     MoveAnchors(s, t, c);
     s.unitT = t;
+    s.unitStepT = 1.0f / static_cast<float>(std::max(1u, steps));
     for (SimBody& b : s.bodies) {
         b.contactPush = V();
         b.contactTurn = V();
@@ -1306,7 +1329,7 @@ void Simulate(CM2Model* model) {
     }
     const float controls = c.gravity + c.drag * 3.0f + c.angularDamping * 7.0f + c.pushOut * 13.0f
         + static_cast<float>(c.passes * 17 + c.passesOwnWorld * 19) + (c.selfCollision ? 23.0f : 0.0f) + (c.floors ? 29.0f : 0.0f)
-        + (c.carry ? 31.0f : 0.0f) + (c.follow ? 37.0f : 0.0f) + (c.motorCap ? 41.0f : 0.0f) + (c.retailDamping ? 43.0f : 0.0f) + static_cast<float>(c.unitsPush * 47);
+        + (c.carry ? 31.0f : 0.0f) + (c.follow ? 37.0f : 0.0f) + (c.motorCap ? 41.0f : 0.0f) + (c.retailDamping ? 43.0f : 0.0f) + static_cast<float>(c.unitsPush * 47) + (c.unitFriction ? 53.0f : 0.0f);
 
     if (s->asleep) {
         if (!c.sleeping || kicked || anchorsMoved || Length(wind - s->sleepWind) > 0.3f || controls != s->sleepControls) {

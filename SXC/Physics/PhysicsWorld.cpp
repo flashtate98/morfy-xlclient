@@ -6,11 +6,91 @@
 #include "Engine/Source/Tempest/C3Vector.h"
 #include "Engine/Source/Tempest/CAaBox.h"
 #include "Engine/Source/Tempest/CFacet.h"
+#include "WoW/Source/Object/ObjectClient/Player_C.h"
+#include "WoW/Source/Object/ObjectClient/Unit_C.h"
+#include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/WorldClient/World.h"
+
+#include <unordered_map>
 
 namespace {
     constexpr uint32_t kSolid = 0x100111;   // the player's collision query (CMovement_C::GetFacetQueryFlags)
+    constexpr float kUnitRange = 140.0f;    // yd from the player: past retail's 133 yd physics range from the camera
     const CM2Model* s_ignored = nullptr;    // main thread only
+
+    // Where each unit was last frame, for its velocity.
+    struct Seen {
+        C3Vector at;
+        uint32_t time;
+        uint32_t frame;
+    };
+    std::unordered_map<uint64_t, Seen> s_seen;
+    uint32_t s_frame = 0;
+
+    struct Gathering {
+        C3Vector player;
+        uint32_t time;
+    };
+
+    int32_t CollectUnit(WOWGUID guid, void* param) {
+        const Gathering& g = *static_cast<const Gathering*>(param);
+        CGUnit_C* unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(guid, TYPE_UNIT, __FILE__, __LINE__));
+
+        if (!unit) {
+            return 1;
+        }
+
+        const C3Vector at = unit->GetPosition();
+        const float dx = at.x - g.player.x, dy = at.y - g.player.y;
+
+        if (dx * dx + dy * dy > kUnitRange * kUnitRange) {
+            return 1;
+        }
+
+        const CMovement_C& move = unit->m_movementData;
+        M2Physics::UnitCapsule u{};
+        u.at[0] = at.x; u.at[1] = at.y; u.at[2] = at.z;
+        u.radius = move.m_collisionRadius > 0.05f ? move.m_collisionRadius : 0.3f;
+        u.height = move.m_collisionHeight > u.radius * 2.0f ? move.m_collisionHeight : u.radius * 2.0f;
+        u.model = unit->GetObjectModel();
+
+        // Its velocity from its move since last frame (none after a gap or a jump of more than 10 yd: a teleport).
+        Seen& seen = s_seen[guid.m_guid];
+        const float dt = (g.time - seen.time) / 1000.0f;
+
+        if (seen.frame + 1 == s_frame && dt > 0.0f && dt < 0.5f) {
+            const float vx = (at.x - seen.at.x) / dt, vy = (at.y - seen.at.y) / dt, vz = (at.z - seen.at.z) / dt;
+
+            if (vx * vx + vy * vy + vz * vz < (10.0f / dt) * (10.0f / dt)) {
+                u.velocity[0] = vx; u.velocity[1] = vy; u.velocity[2] = vz;
+            }
+        }
+
+        seen = Seen{ at, g.time, s_frame };
+        M2Physics::Units().push_back(u);
+        return 1;
+    }
+
+    // The units around the player as capsules for the simulations (M2Physics::Units), each frame.
+    void GatherUnits(const CM2Scene* scene) {
+        M2Physics::Units().clear();
+        ++s_frame;
+        CGPlayer_C* player = ClntObjMgrGetActivePlayerObj();
+
+        if (!player || !M2Physics::Control().unitsPush) {
+            return;
+        }
+
+        Gathering g{ player->GetPosition(), scene->m_time };
+        ClntObjMgrEnumVisibleObjects(&CollectUnit, &g);
+
+        // Units gone for a while forgotten.
+        if (s_seen.size() > 512) {
+            for (auto it = s_seen.begin(); it != s_seen.end();) {
+                it = s_frame - it->second.frame > 60 ? s_seen.erase(it) : std::next(it);
+            }
+        }
+    }
 }
 
 namespace SXC::PhysicsWorld {
@@ -20,7 +100,13 @@ namespace SXC::PhysicsWorld {
 
     void GatherWorld(CM2Scene* scene) {
         // The world's scene only: a character preview's models stand in a scene of their own, not over the map.
-        if (!scene || scene != World::s_m2Scene || !M2Physics::Control().enabled || !M2Physics::Control().floors) {
+        if (!scene || scene != World::s_m2Scene || !M2Physics::Control().enabled) {
+            return;
+        }
+
+        GatherUnits(scene);
+
+        if (!M2Physics::Control().floors) {
             return;
         }
 

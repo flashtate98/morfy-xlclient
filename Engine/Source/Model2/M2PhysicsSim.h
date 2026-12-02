@@ -15,7 +15,8 @@
 // (anchor); a limit only where upper > lower, as retail. Prismatic and distance joints aren't simulated yet.
 // Collisions: a model's own bodies with each other except a joint's two (hulls fitted as capsules; pairs already touching
 // at rest left out), and the world's triangles around the model (terrain, WMOs, other models' collision meshes; a contact
-// already there at rest allowed its depth). Contacts never fling: their push gives at most Controls::pushOut of speed.
+// already there at rest allowed its depth), and the units around as capsules (Controls::unitsPush). Contacts never
+// fling: their push gives at most Controls::pushOut of speed (a unit's: its own speed more).
 //
 // The simulation starts from the bones' pose, and starts again from it after a teleport or a gap of more than half a
 // second (out of view: models aren't animated there).
@@ -62,6 +63,9 @@ struct Controls {
     // torque. Off: it pulls with its full spring, however heavy the body (our behaviour until 2026-12-02).
     bool motorCap = true;
     bool selfCollision = true;      // a model's bodies against each other, except a joint's two (as retail)
+    // Units (players and creatures) as capsules pushing the bodies of models not attached to anything: 0 off, 1 retail's
+    // (models of PHYT 0 / 1 only: the lamps), 2 every loose model (the mops and scrolls too). A unit's own model never.
+    uint32_t unitsPush = 1;
     // Dynamic bodies against the world's triangles (terrain, WMOs, other models' collision meshes), as the player collides:
     // pushed out along the surface's normal, no bounce, sliding held back by the shape's friction. A contact already there
     // at rest (a model placed into a wall) is allowed its depth, not pushed out.
@@ -102,6 +106,8 @@ struct Stats {
     bool asleep = false;
     uint32_t sleeps = 0;            // times it fell asleep
     bool outOfRange = false;        // past Controls::range from the camera: not simulated, the bones animated
+    uint32_t unitsNear = 0;         // unit capsules near its bodies this frame (0 when units don't push it)
+    uint32_t unitHits = 0;          // body-unit contacts this frame (over every substep and pass)
 };
 bool StatsOf(const CM2Model* model, Stats& out);
 
@@ -121,6 +127,16 @@ struct WorldQuery {
 };
 // Null without a simulation.
 WorldQuery* WorldQueryOf(CM2Model* model);
+
+// The units around the camera as capsules (retail: a capsule per unit, moving at the unit's velocity), gathered by the
+// main thread each frame before the bone updates (SXC::PhysicsWorld::GatherWorld). World space.
+struct UnitCapsule {
+    float at[3];                    // the unit's feet
+    float velocity[3];              // yd/s, from its move since last frame
+    float radius, height;           // its movement's collision radius and height
+    const CM2Model* model;          // its own model (never pushed by itself)
+};
+std::vector<UnitCapsule>& Units();
 // For the panel: the world's triangles near the model's simulated bodies this frame (world space, 9 floats each), and
 // for each whether a body touched it at rest (allowed its depth). False without a simulation.
 bool WorldTrianglesOf(const CM2Model* model, std::vector<float>& corners, std::vector<uint8_t>& allowed);

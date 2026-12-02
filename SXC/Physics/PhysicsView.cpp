@@ -456,6 +456,16 @@ namespace {
         ImGui::SetItemTooltip("A model's bodies against each other, except a joint's two (as retail). Hulls are fitted as capsules; "
             "pairs already touching in the pose are left out.");
         ImGui::SameLine();
+        {
+            const char* kinds[] = { "off", "retail (PHYT 0 / 1)", "every loose model" };
+            int kind = static_cast<int>(std::min<uint32_t>(c.unitsPush, 2));
+            ImGui::SetNextItemWidth(170.0f);
+            if (ImGui::Combo("units push", &kind, kinds, 3)) c.unitsPush = static_cast<uint32_t>(kind);
+            ImGui::SetItemTooltip("Players and creatures as capsules (their collision radius and height) pushing the bodies of "
+                "models attached to nothing. Retail does it for PHYT 0 / 1 models only (the lamps); 'every loose model' adds the "
+                "mops and scrolls. A push gives at most the unit's own speed (and the push-out more).");
+        }
+        ImGui::SameLine();
         ImGui::Checkbox("world", &c.floors);
         ImGui::SetItemTooltip("Simulated bodies collide with the world as the player does: terrain, WMOs and other models' collision "
             "meshes (the model's own left out), pushed out along the surface, no bounce, held by friction. Contacts already there "
@@ -652,6 +662,8 @@ namespace SXC::PhysicsView {
                     stats.resets, stats.sleeps);
                 ImGui::TextDisabled("world: %u triangles held (gathered %u times), %u contacts there at rest allowed their depth, "
                     "%u snaps back from a stretched joint", stats.worldTriangles, stats.gathers, stats.forgiven, stats.gapResets);
+                ImGui::TextDisabled("units: %u near its bodies, %u contacts last frame (all units gathered: %u)", stats.unitsNear,
+                    stats.unitHits, unsigned(M2Physics::Units().size()));
                 ImGui::TextDisabled("attachment: %u parent%s%s, %u bodies carried, %u simulated but not written back",
                     stats.parents, stats.parents == 1 ? "" : "s", stats.defaultParent ? " (the default: the file names none)" : "",
                     stats.carried, stats.unwritten);

@@ -134,6 +134,8 @@ struct SimBody {
     float reach = 0.0f;
     V contactPush;      // how far contacts (the floor, the model's other bodies) moved it this substep
     V contactTurn;      // and turned it (rotation vector)
+    V unitPush, unitTurn;   // the same from units' capsules, capped apart: they may give the unit's own speed
+    float unitSpeed = 0.0f; // the fastest unit that touched it this substep
     // The world's triangles near it this frame (indices into the model's), and the contacts it had at rest: how deep into
     // which triangle it may stay (a handle placed into a wall stays there; it may not go deeper).
     std::vector<uint32_t> near;
@@ -188,6 +190,11 @@ struct M2PhysicsModel {
     // camera, shaking the bodies. toSim takes a bone matrix (view space) here through the root's own matrices, all small.
     V origin;
     C44Matrix toSim, fromSim;
+    // The units near the bodies this frame (simulation space): their feet at the frame's start and end, swept across the
+    // substeps (`unitT`: the substep's end, 0..1).
+    struct NearUnit { V from, to; float radius, height, speed; };
+    std::vector<NearUnit> units;
+    float unitT = 1.0f;
 };
 
 namespace {
@@ -818,6 +825,31 @@ void KeepWorld(M2PhysicsModel& s) {
     s.query.wanted = true;
 }
 
+// The units that may reach the bodies this frame, in the simulation's space - for a loose model (attached to nothing) that
+// units push (Controls::unitsPush), its own unit left out.
+void NearUnits(M2PhysicsModel& s, const CM2Model* model, float dt, const Controls& c) {
+    s.units.clear();
+    s.stats.unitsNear = 0;
+    const bool pushed = !model->m_attachParent && (c.unitsPush == 2 || (c.unitsPush == 1 && s.data->phyt <= 1));
+    if (!pushed) return;
+    for (const UnitCapsule& u : Units()) {
+        if (u.model == model) continue;
+        const V velocity(u.velocity[0], u.velocity[1], u.velocity[2]);
+        const V to = V(u.at[0], u.at[1], u.at[2]) - s.origin, from = to - velocity * dt;
+        const float speed = Length(velocity);
+        bool near = false;
+        for (const SimBody& b : s.bodies) {
+            if (!b.dynamic) continue;
+            const float r = b.reach + u.radius + speed * dt + 0.2f;
+            const float dx = b.x.x - to.x, dy = b.x.y - to.y;
+            if (dx * dx + dy * dy <= r * r && b.x.z + r >= to.z && b.x.z - r <= to.z + u.height) { near = true; break; }
+        }
+        if (!near) continue;
+        s.units.push_back(M2PhysicsModel::NearUnit{ from, to, u.radius, u.height, speed });
+    }
+    s.stats.unitsNear = static_cast<uint32_t>(s.units.size());
+}
+
 // The safety net: the largest distance between a joint's two ends now (yd).
 float WorstGap(const M2PhysicsModel& s) {
     float worst = 0.0f;
@@ -860,6 +892,34 @@ void Collide(M2PhysicsModel& s, const Controls& c) {
                     a.contactTurn = a.contactTurn + AxisAngle(a.q * Conj(turnA));
                     b.contactTurn = b.contactTurn + AxisAngle(b.q * Conj(turnB));
                 }
+            }
+        }
+    }
+    // Units: a vertical capsule each (feet to head), where it is at this substep; a body pushed out of it, giving it at
+    // most the unit's speed (Substep's cap).
+    for (const M2PhysicsModel::NearUnit& u : s.units) {
+        const V at = u.from + (u.to - u.from) * s.unitT;
+        const V bottom = at + V(0.0f, 0.0f, u.radius), top = at + V(0.0f, 0.0f, std::max(u.radius, u.height - u.radius));
+        for (SimBody& b : s.bodies) {
+            if (!b.dynamic) continue;
+            const V nearest = b.x.z < bottom.z ? bottom : b.x.z > top.z ? top : V(at.x, at.y, b.x.z);
+            if (Length(b.x - nearest) > b.reach + u.radius) continue;
+            for (const SimBody::Capsule& k : b.shapes) {
+                V cb, cu;
+                ClosestPoints(b.x + Rotate(b.q, k.a), b.x + Rotate(b.q, k.b), bottom, top, cb, cu);
+                const V between = cb - cu;
+                const float distance = Length(between);
+                const float depth = k.radius + u.radius - distance;
+                if (depth <= 0.0f) continue;
+                V n = distance > 1e-6f ? between * (1.0f / distance) : Normal(V(b.x.x - at.x, b.x.y - at.y, 0.0f));
+                if (Length(n) < 0.5f) n = V(1.0f, 0.0f, 0.0f);
+                const V beforeX = b.x;
+                const Q beforeQ = b.q;
+                Positional(b, s.world, cb - n * k.radius - b.x, V(), n * depth, 1.0f);
+                b.unitPush = b.unitPush + (b.x - beforeX);
+                b.unitTurn = b.unitTurn + AxisAngle(b.q * Conj(beforeQ));
+                b.unitSpeed = std::max(b.unitSpeed, u.speed);
+                ++s.stats.unitHits;
             }
         }
     }
@@ -948,9 +1008,12 @@ float Damping(float d, float dt, uint32_t steps, float h, const Controls& c) {
 
 void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, uint32_t passes, float dt, uint32_t steps, const Controls& c) {
     MoveAnchors(s, t, c);
+    s.unitT = t;
     for (SimBody& b : s.bodies) {
         b.contactPush = V();
         b.contactTurn = V();
+        b.unitPush = b.unitTurn = V();
+        b.unitSpeed = 0.0f;
         if (!b.dynamic) continue;
         b.xPrev = b.x;
         b.qPrev = b.q;
@@ -979,6 +1042,13 @@ void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, uint32_t pa
         if (push > c.pushOut) b.v = b.v - b.contactPush * ((1.0f - c.pushOut / push) / h);
         const float spin = Length(b.contactTurn) / h, maxSpin = c.pushOut / std::max(b.reach, 0.05f);
         if (spin > maxSpin) b.w = b.w - b.contactTurn * ((1.0f - maxSpin / spin) / h);
+        // A unit's push: at most its own speed (and pushOut more) - walking into a lamp swings it, a unit appearing inside
+        // one doesn't fling it.
+        const float unitMost = b.unitSpeed + c.pushOut;
+        const float unitPush = Length(b.unitPush) / h;
+        if (unitPush > unitMost) b.v = b.v - b.unitPush * ((1.0f - unitMost / unitPush) / h);
+        const float unitSpin = Length(b.unitTurn) / h, unitMaxSpin = unitMost / std::max(b.reach, 0.05f);
+        if (unitSpin > unitMaxSpin) b.w = b.w - b.unitTurn * ((1.0f - unitMaxSpin / unitSpin) / h);
     }
     DampWelds(s, h);
     DampMotors(s, h, c);
@@ -1022,6 +1092,11 @@ bool StatsOf(const CM2Model* model, Stats& out) {
     if (!model || !model->m_sxcPhysics) return false;
     out = model->m_sxcPhysics->stats;
     return true;
+}
+
+std::vector<UnitCapsule>& Units() {
+    static std::vector<UnitCapsule> units;
+    return units;
 }
 
 WorldQuery* WorldQueryOf(CM2Model* model) {
@@ -1141,7 +1216,7 @@ void Simulate(CM2Model* model) {
     }
     const float controls = c.gravity + c.drag * 3.0f + c.angularDamping * 7.0f + c.pushOut * 13.0f
         + static_cast<float>(c.passes * 17 + c.passesOwnWorld * 19) + (c.selfCollision ? 23.0f : 0.0f) + (c.floors ? 29.0f : 0.0f)
-        + (c.carry ? 31.0f : 0.0f) + (c.follow ? 37.0f : 0.0f) + (c.motorCap ? 41.0f : 0.0f) + (c.retailDamping ? 43.0f : 0.0f);
+        + (c.carry ? 31.0f : 0.0f) + (c.follow ? 37.0f : 0.0f) + (c.motorCap ? 41.0f : 0.0f) + (c.retailDamping ? 43.0f : 0.0f) + static_cast<float>(c.unitsPush * 47);
 
     if (s->asleep) {
         if (!c.sleeping || kicked || anchorsMoved || Length(wind - s->sleepWind) > 0.3f || controls != s->sleepControls) {
@@ -1177,6 +1252,8 @@ void Simulate(CM2Model* model) {
         const uint32_t steps = std::min(kMaxSubsteps, std::max(1u, static_cast<uint32_t>(std::ceil(dt / std::max(c.substep, 1e-4f)))));
         const float h = dt / steps;
         FollowShares(*s, dt, c);
+        NearUnits(*s, model, dt, c);
+        s->stats.unitHits = 0;
         s->worldPushed = false;
         for (uint32_t k = 0; k < steps; ++k) Substep(*s, h, (k + 1) / static_cast<float>(steps), gravity, wind, passes, dt, steps, c);
         s->stats.substeps = steps;

@@ -8,6 +8,7 @@
 #include <vector>
 #include "SXC/Api/sxc_world.h"
 #include "SXC/ThirdParty/imgui/imgui.h"
+#include "SXC/Ui/Ui.h"
 #include "SXC/World/World.h"
 #include "Engine/Source/Model2/M2Data.h"
 #include "Engine/Source/Model2/M2Model.h"
@@ -122,7 +123,10 @@ namespace {
             return;
         }
 
-        if (Current(model)) {
+        // Once each: the scene's list holds attached models too, and they're reached again through their parent.
+        const bool listed = std::any_of(out.begin(), out.end(), [model](const Found& f) { return f.model == model; });
+
+        if (!listed && Current(model)) {
             const C3Vector at = ToWorld(model, 0, C3Vector(0.0f, 0.0f, 0.0f));
             const float distance = Distance(at, player);
 
@@ -436,7 +440,7 @@ namespace {
         M2Physics::Controls& c = M2Physics::Control();
         ImGui::SeparatorText("Simulation");
         ImGui::Checkbox("simulate", &c.enabled);
-        ImGui::SetItemTooltip("Off: the bones keep the animation's pose (the ponytail stands up again).");
+        SXC::Ui::ItemTooltip("Off: the bones keep the animation's pose (the ponytail stands up again).");
         ImGui::SameLine();
         ImGui::Checkbox("pause", &c.paused);
         ImGui::SameLine();
@@ -447,21 +451,21 @@ namespace {
         }
 
         ImGui::EndDisabled();
-        ImGui::SetItemTooltip("While paused: one frame of 1/60 s.");
+        SXC::Ui::ItemTooltip("While paused: one frame of 1/60 s.");
         ImGui::Checkbox("carry", &c.carry);
-        ImGui::SetItemTooltip("Retail's carry: the bodies hanging off a parent body (Lorthemar's cape off his pelvis, the ponytail "
+        SXC::Ui::ItemTooltip("Retail's carry: the bodies hanging off a parent body (Lorthemar's cape off his pelvis, the ponytail "
             "off his head) move with it rigidly and keep their own velocities. Off: they stay in the world and the joints drag "
             "them along (a running character yanks his cape).");
         ImGui::SameLine();
         ImGui::Checkbox("follow factor", &c.follow);
-        ImGui::SetItemTooltip("Retail's followFactor: a following body jumps that share of its way at once and sweeps the rest "
+        SXC::Ui::ItemTooltip("Retail's followFactor: a following body jumps that share of its way at once and sweeps the rest "
             "across the frame (fast motion jumps all of it). Off: it sweeps all of it.");
         ImGui::SameLine();
         ImGui::Checkbox("motor torque cap", &c.motorCap);
-        ImGui::SetItemTooltip("Retail's maxMotorTorque: a joint's motor pulls back to the pose with at most the file's torque "
+        SXC::Ui::ItemTooltip("Retail's maxMotorTorque: a joint's motor pulls back to the pose with at most the file's torque "
             "(Lorthemar's cape hinges: 0.1, next to nothing). Off: the full spring, however heavy the body.");
         ImGui::Checkbox("self-collision", &c.selfCollision);
-        ImGui::SetItemTooltip("A model's bodies against each other, except a joint's two (as retail). Hulls are fitted as capsules; "
+        SXC::Ui::ItemTooltip("A model's bodies against each other, except a joint's two (as retail). Hulls are fitted as capsules; "
             "pairs already touching in the pose are left out.");
         ImGui::SameLine();
         {
@@ -469,41 +473,41 @@ namespace {
             int kind = static_cast<int>(std::min<uint32_t>(c.unitsPush, 2));
             ImGui::SetNextItemWidth(170.0f);
             if (ImGui::Combo("units push", &kind, kinds, 3)) c.unitsPush = static_cast<uint32_t>(kind);
-            ImGui::SetItemTooltip("Players and creatures as capsules (their collision radius and height) pushing the bodies of "
+            SXC::Ui::ItemTooltip("Players and creatures as capsules (their collision radius and height) pushing the bodies of "
                 "models attached to nothing. Retail does it for PHYT 0 / 1 models only (the lamps); 'every loose model' adds the "
                 "mops and scrolls. A push gives at most the unit's own speed (and the push-out more).");
             ImGui::SameLine();
             ImGui::Checkbox("grazing", &c.unitFriction);
-            ImGui::SetItemTooltip("Friction against units: a body brushed past is dragged a little along the unit's move (by its "
+            SXC::Ui::ItemTooltip("Friction against units: a body brushed past is dragged a little along the unit's move (by its "
                 "shape's friction) instead of only sliding off the capsule.");
         }
         ImGui::SameLine();
         ImGui::Checkbox("world", &c.floors);
-        ImGui::SetItemTooltip("Simulated bodies collide with the world as the player does: terrain, WMOs and other models' collision "
+        SXC::Ui::ItemTooltip("Simulated bodies collide with the world as the player does: terrain, WMOs and other models' collision "
             "meshes (the model's own left out), pushed out along the surface, no bounce, held by friction. Contacts already there "
             "at rest (a model placed into a wall) keep their depth instead of being pushed out.");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(120.0f);
         ImGui::SliderFloat("push-out (yd/s)", &c.pushOut, 0.0f, 10.0f, "%.2f");
-        ImGui::SetItemTooltip("The most speed a contact may give a body; the rest of its push only moves it. Low: a body "
+        SXC::Ui::ItemTooltip("The most speed a contact may give a body; the rest of its push only moves it. Low: a body "
             "pressed into a surface is moved out without being flung.");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(100.0f);
         ImGui::SliderFloat("gap limit (yd)", &c.gapLimit, 0.02f, 1.0f, "%.2f");
-        ImGui::SetItemTooltip("The safety net: a joint pulled further apart than this while the world pushes snaps the model's bodies "
+        SXC::Ui::ItemTooltip("The safety net: a joint pulled further apart than this while the world pushes snaps the model's bodies "
             "back to the pose.");
         int passes = static_cast<int>(c.passes), passesOwn = static_cast<int>(c.passesOwnWorld);
         ImGui::SetNextItemWidth(120.0f);
         if (ImGui::SliderInt("passes", &passes, 1, 12)) c.passes = static_cast<uint32_t>(passes);
-        ImGui::SetItemTooltip("Passes over the joints and contacts per substep (about 1/120 s). More: chains stretch and bounce less; "
+        SXC::Ui::ItemTooltip("Passes over the joints and contacts per substep (about 1/120 s). More: chains stretch and bounce less; "
             "springs keep their frequency.");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(120.0f);
         if (ImGui::SliderInt("passes, PHYT 4", &passesOwn, 1, 12)) c.passesOwnWorld = static_cast<uint32_t>(passesOwn);
-        ImGui::SetItemTooltip("For ragdolls in their own world (PHYT 4: Lorthemar, Rexxar), which retail runs with 12 iterations "
+        SXC::Ui::ItemTooltip("For ragdolls in their own world (PHYT 4: Lorthemar, Rexxar), which retail runs with 12 iterations "
             "instead of 2.");
         ImGui::Checkbox("sleep", &c.sleeping);
-        ImGui::SetItemTooltip("A model whose bodies stayed put for a number of frames (at rest, or stuck against a floor that keeps "
+        SXC::Ui::ItemTooltip("A model whose bodies stayed put for a number of frames (at rest, or stuck against a floor that keeps "
             "pushing back) stops until an anchor moves, the wind changes, a kick comes or a control changes.");
         ImGui::SameLine();
         ImGui::BeginDisabled(!c.sleeping);
@@ -516,31 +520,31 @@ namespace {
         ImGui::EndDisabled();
         ImGui::SetNextItemWidth(150.0f);
         ImGui::SliderFloat("gravity (x 10 yd/s2)", &c.gravity, 0.0f, 3.0f, "%.2f");
-        ImGui::SetItemTooltip("x retail's gravity, 10 yd/s2.");
+        SXC::Ui::ItemTooltip("x retail's gravity, 10 yd/s2.");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(150.0f);
         ImGui::SliderFloat("range (yd)", &c.range, 0.0f, 400.0f, "%.0f");
-        ImGui::SetItemTooltip("Past this from the camera a model isn't simulated, its bones animated (retail: 133). 0: everywhere.");
+        SXC::Ui::ItemTooltip("Past this from the camera a model isn't simulated, its bones animated (retail: 133). 0: everywhere.");
         ImGui::Checkbox("retail damping", &c.retailDamping);
-        ImGui::SetItemTooltip("Retail's damping: the speed x (1 - frame x damping) each frame (the frame at most 1/30 s), spread "
+        SXC::Ui::ItemTooltip("Retail's damping: the speed x (1 - frame x damping) each frame (the frame at most 1/30 s), spread "
             "over the substeps - somewhat stronger than Box2D's, more so at low frame rates. Off: Box2D's 1 / (1 + h x damping) per substep.");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(150.0f);
         ImGui::SliderFloat("linear damping x", &c.drag, 0.0f, 5.0f, "%.2f");
-        ImGui::SetItemTooltip("x each body's linearDamping (Box2D's, per second), against the air: how strongly it follows our wind "
+        SXC::Ui::ItemTooltip("x each body's linearDamping (Box2D's, per second), against the air: how strongly it follows our wind "
             "and settles.");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(150.0f);
         ImGui::SliderFloat("spin damping x", &c.angularDamping, 0.0f, 2.0f, "%.2f");
-        ImGui::SetItemTooltip("x each body's angularDamping (Box2D's, per second; 5 or 10 on most).");
+        SXC::Ui::ItemTooltip("x each body's angularDamping (Box2D's, per second; 5 or 10 on most).");
         ImGui::SetNextItemWidth(150.0f);
         ImGui::SliderFloat("wind x", &c.wind, 0.0f, 5.0f, "%.2f");
-        ImGui::SetItemTooltip("Our wind (the grass's wind grid, 0..1 and its gusts) x this x the speed beside it.");
+        SXC::Ui::ItemTooltip("Our wind (the grass's wind grid, 0..1 and its gusts) x this x the speed beside it.");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(150.0f);
         ImGui::SliderFloat("yd/s at strength 1", &c.windSpeed, 0.0f, 30.0f, "%.1f");
         ImGui::Checkbox("test wind", &c.testWind);
-        ImGui::SetItemTooltip("A fixed wind instead of the grid's (where the mod sends no grass wind, the grid is off).");
+        SXC::Ui::ItemTooltip("A fixed wind instead of the grid's (where the mod sends no grass wind, the grid is off).");
         ImGui::SameLine();
         ImGui::BeginDisabled(!c.testWind);
         ImGui::SetNextItemWidth(120.0f);
@@ -567,7 +571,7 @@ namespace SXC::PhysicsView {
         ImGui::Checkbox("only the selected", &g_onlySelected);
         ImGui::SameLine();
         ImGui::Checkbox("world triangles", &g_worldTriangles);
-        ImGui::SetItemTooltip("The selected model's world: grey the triangles near its simulated bodies, red those a body touched "
+        SXC::Ui::ItemTooltip("The selected model's world: grey the triangles near its simulated bodies, red those a body touched "
             "at rest (allowed that depth, never deeper).");
         ImGui::SetNextItemWidth(200.0f);
         ImGui::SliderFloat("within (yd)", &g_range, 5.0f, 300.0f, "%.0f");
@@ -692,7 +696,7 @@ namespace SXC::PhysicsView {
                 ++c.kickCount;
             }
 
-            ImGui::SetItemTooltip("Its simulated bodies get a push sideways, a new direction each time.");
+            SXC::Ui::ItemTooltip("Its simulated bodies get a push sideways, a new direction each time.");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(120.0f);
             ImGui::SliderFloat("kick (yd/s)", &c.kickSpeed, 0.1f, 10.0f, "%.1f");

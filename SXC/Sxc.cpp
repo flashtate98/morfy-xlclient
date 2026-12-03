@@ -2,6 +2,7 @@
 
 #include "Engine/Source/Event/Event.h"
 #include "SXC/Data/Data.h"
+#include "SXC/Particles/ParticleOverrides.h"
 #include "SXC/Settings/Settings.h"
 #include "SXC/Terrain/TextureParams.h"
 #include "SXC/Water/Medium.h"
@@ -34,6 +35,7 @@ namespace SXC {
         Terrain::Register();
         Water::RegisterSurface();  // the LiquidSurface table
         Water::RegisterMedium();   // the UnderwaterMedium table
+        ParticleOverrides::Register();   // the ParticleOverrides table (the particle editor)
         Data::Start();
         EventRegister(EVENT_ID_IDLE, Idle);
     }

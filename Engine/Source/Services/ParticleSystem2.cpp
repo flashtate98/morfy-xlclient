@@ -659,7 +659,15 @@ int32_t CParticleEmitter2::MoveParticle(CParticle2& particle, float deltaTime) {
     particle.m_velocity.z = particle.m_velocity.z - this->m_params.m_gravity * deltaTime;
     }
 
-    if (0.0f != this->m_drag) {
+    // Not in the original: SXC. The particle editor's air wind: the drag pulls towards the air's velocity, not towards rest.
+    if (this->m_sxcOverride.airWind) {
+        const float rate = this->m_sxcOverride.airDrag > 0.0f ? this->m_sxcOverride.airDrag : (this->m_drag > 0.0f ? this->m_drag : 1.0f);
+        const float drag = std::min(1.0f, deltaTime * rate);
+        const float* air = this->m_sxcOverride.air;
+        particle.m_velocity.x = particle.m_velocity.x + (air[0] - particle.m_velocity.x) * drag;
+        particle.m_velocity.y = particle.m_velocity.y + (air[1] - particle.m_velocity.y) * drag;
+        particle.m_velocity.z = particle.m_velocity.z + (air[2] - particle.m_velocity.z) * drag;
+    } else if (0.0f != this->m_drag) {
         float drag = deltaTime * this->m_drag;
 
         if (drag > 1.0f) {
@@ -2621,8 +2629,51 @@ void CParticleEmitter2::Update(float deltaTime, const C44Matrix& transform, cons
 
     // Not in the original: SXC. A retail emitter's dynamic wind (flag 0x80000000: retail's wind callback instead of the
     // static windVector): our wind where the emitter stands (SXC::Grass::WindAt; Model/ParticleWind), as the drift the
-    // stock MoveParticle adds, turned into the emitter's own space where its particles don't live in the world's.
-    if (this->m_sxcRetail.retail && (this->m_sxcRetail.flags & 0x80000000u)) {
+    // stock MoveParticle adds, turned into the space the particles live in. The particle editor's dynamic wind
+    // (m_sxcOverride.wind) does the same for any emitter, x its own scale.
+    //
+    // The particles' space: the emitter's own with flag 0x200 (the model's 0x10: they move with it, rendered through
+    // m_xform), else its frame of reference's (m_xform is transform x inverse(frameOfReference)), else the world's. A world
+    // vector into it by the inverse's 3x3 - which carries 1 / the emitter's scale too, as the particles' units do. (Until
+    // 2026-12-02 the wind was turned into the emitter's space exactly where the particles *didn't* live in it: reversed or
+    // sideways on emitters whose bone is turned, such as the falling leaves.)
+    const auto toParticles = [&](const C3Vector& v) {
+        if (!(this->m_flags & 0x200) && !frameOfReference) {
+            return v;
+        }
+
+        const C44Matrix inverse = (this->m_flags & 0x200) ? this->m_xform.AffineInverse() : frameOfReference->AffineInverse();
+        return C3Vector(v.x * inverse.a0 + v.y * inverse.b0 + v.z * inverse.c0, v.x * inverse.a1 + v.y * inverse.b1 + v.z * inverse.c1,
+                        v.x * inverse.a2 + v.y * inverse.b2 + v.z * inverse.c2);
+    };
+
+    // The particle editor's gravity, given in the world's axes (down is down whatever the bone does): into the particles'
+    // space, as the sideways-gravity direction MoveParticle reads (its length carries the space's scale).
+    if (this->m_sxcOverride.worldGravity) {
+        const C3Vector g = toParticles(C3Vector(this->m_sxcOverride.worldGravityDir[0], this->m_sxcOverride.worldGravityDir[1], this->m_sxcOverride.worldGravityDir[2]));
+        this->m_sxcRetail.gravityVector = true;
+        this->m_sxcRetail.gravityDir[0] = g.x;
+        this->m_sxcRetail.gravityDir[1] = g.y;
+        this->m_sxcRetail.gravityDir[2] = g.z;
+    }
+
+    // The editor's air wind: the wind's velocity in the particles' space, which MoveParticle's drag pulls towards; the
+    // retail-style acceleration off (it wins over both the model's flag and the editor's retail-style row).
+    if (this->m_sxcOverride.airWind) {
+        float x = 0.0f, y = 0.0f, gust = 0.0f;
+        const float speed = SXC::ParticleShader::ParticleAirWind() * this->m_sxcOverride.airScale;
+        C3Vector air(0.0f, 0.0f, 0.0f);
+
+        if (speed > 0.0f && SXC::Grass::WindAt(transform.d0, transform.d1, x, y, gust)) {
+            air = toParticles(C3Vector(x * speed * (1.0f + gust), y * speed * (1.0f + gust), 0.0f));
+        }
+
+        this->m_sxcOverride.air[0] = air.x;
+        this->m_sxcOverride.air[1] = air.y;
+        this->m_sxcOverride.air[2] = air.z;
+        this->m_windVectorX = this->m_windVectorY = this->m_windVectorZ = 0.0f;
+        this->m_windTime = 0.0f;
+    } else if ((this->m_sxcRetail.retail && (this->m_sxcRetail.flags & 0x80000000u)) || this->m_sxcOverride.wind) {
         float x, y, gust;
         const float scale = SXC::ParticleShader::ParticleWind();
         C3Vector wind(0.0f, 0.0f, 0.0f);
@@ -2638,12 +2689,8 @@ void CParticleEmitter2::Update(float deltaTime, const C44Matrix& transform, cons
         }
 
         if (sampled) {
-            wind = C3Vector(x * scale * (1.0f + gust), y * scale * (1.0f + gust), 0.0f);
-
-            if (!(this->m_flags & 0x200)) {
-                const C44Matrix inverse = this->m_xform.AffineInverse();
-                wind = C3Vector(wind.x * inverse.a0 + wind.y * inverse.b0, wind.x * inverse.a1 + wind.y * inverse.b1, wind.x * inverse.a2 + wind.y * inverse.b2);
-            }
+            const float own = this->m_sxcOverride.wind ? this->m_sxcOverride.windScale : 1.0f;
+            wind = toParticles(C3Vector(x * scale * own * (1.0f + gust), y * scale * own * (1.0f + gust), 0.0f));
         }
 
         this->m_windVectorX = wind.x;

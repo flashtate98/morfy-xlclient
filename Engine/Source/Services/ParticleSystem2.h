@@ -329,6 +329,31 @@ class CParticleEmitter2 {
         float gravityDir[3] = { 0.0f, 0.0f, -1.0f };
     };
     SxcRetail m_sxcRetail;
+
+    // Not in the original: SXC. The particle editor's overrides (SXC/Particles/ParticleOverrides; kb: particle-editor),
+    // applied each frame before Update. `wind`: our wind for this emitter whatever its flags, x `windScale`. `saved`: its
+    // own values from before the first override touched it, put back when the overrides go (static tracks are set only
+    // at init). `applied`: the fields overridden last frame (bits by field id).
+    struct SxcOverride {
+        uint32_t applied = 0;
+        bool saved = false;
+        bool wind = false;
+        float windScale = 1.0f;
+        float gravity = 0.0f, life = 0.0f, lifeVariation = 0.0f, speed = 0.0f, variation = 0.0f, rateVariation = 0.0f, drag = 0.0f;
+        bool gravityVector = false;
+        float gravityDir[3] = { 0.0f, 0.0f, -1.0f };
+        // The editor's gravity in the world's axes (unit; m_params.m_gravity its strength), turned into the particles'
+        // space each Update.
+        bool worldGravity = false;
+        float worldGravityDir[3] = { 0.0f, 0.0f, -1.0f };
+        // The editor's "air" wind: drag pulls the particles towards the wind's velocity (`air`, the particles' space, set
+        // each Update) instead of towards rest - they end up drifting at the wind's speed, the drag deciding how soon.
+        // `airDrag` per second, 0: the emitter's own drag (1 if it has none). Wins over the retail-style wind.
+        bool airWind = false;
+        float airScale = 1.0f, airDrag = 0.0f;
+        float air[3] = { 0.0f, 0.0f, 0.0f };
+    };
+    SxcOverride m_sxcOverride;
     CTexture* m_texture3 = nullptr;   // SXC: a retail multi-texture emitter's third texture (m_texture2 its second)
     void SetTexture3(CTexture* texture);
 };

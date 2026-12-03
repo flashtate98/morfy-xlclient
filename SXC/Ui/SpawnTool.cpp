@@ -9,6 +9,7 @@
 #include "SXC/Api/sxc_world.h"
 #include "SXC/Log.h"
 #include "SXC/ThirdParty/imgui/imgui.h"
+#include "SXC/Ui/Ui.h"
 #include "SXC/World/World.h"
 #if defined(WOWDECOMP_RETAIL_MODELS)
 #include "Engine/Source/Retail/LocalSource.h"
@@ -136,7 +137,7 @@ namespace {
             ImGui::EndCombo();
         }
 
-        ImGui::SetItemTooltip("Set 0 (the WMO's global doodads) always draws; the chosen set draws beside it. Changing it "
+        SXC::Ui::ItemTooltip("Set 0 (the WMO's global doodads) always draws; the chosen set draws beside it. Changing it "
             "places the WMO again.");
     }
 
@@ -224,7 +225,7 @@ namespace SXC::SpawnTool {
         ImGui::DragFloat("lift (yd)", &g_lift, 0.1f, -50.0f, 50.0f, "%.1f");
         ImGui::SameLine();
         ImGui::Checkbox("snap to chunks", &g_snap);
-        ImGui::SetItemTooltip("Linked into the terrain chunks it covers, as game objects' WMOs are (how the client finds it for "
+        SXC::Ui::ItemTooltip("Linked into the terrain chunks it covers, as game objects' WMOs are (how the client finds it for "
             "drawing and culling). Off: only the global list.");
 
         if (ImGui::Button("Spawn here")) {

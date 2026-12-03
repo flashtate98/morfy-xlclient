@@ -3,6 +3,8 @@
 
 #include <windows.h>
 #include <algorithm>
+#include <cstdarg>
+#include <cstdio>
 #include <string>
 #include <vector>
 #include "SXC/Data/Data.h"
@@ -10,6 +12,7 @@
 #include "SXC/Log.h"
 #include "SXC/Models/Geosets.h"  // the Geosets panel
 #include "SXC/Physics/PhysicsView.h"  // the Physics panel
+#include "SXC/Particles/ParticleView.h"  // the Particles panel (the particle editor)
 #include "SXC/Profiler/Profiler.h"
 #include "SXC/Ui/RayTool.h"
 #include "SXC/Ui/SpawnTool.h"
@@ -189,6 +192,7 @@ namespace {
         SXC::Ui::AddPanel(models, "Geosets", SXC::Geosets::DrawPanel);
         SXC::Ui::AddPanel(models, "Batches", SXC::Geosets::DrawBatchesPanel);
         SXC::Ui::AddPanel(models, "Physics", SXC::PhysicsView::DrawPanel);
+        SXC::Ui::AddPanel(models, "Particles", SXC::ParticleView::DrawPanel);
     }
 
     PFN_vkVoidFunction LoadVulkan(const char* name, void* user) {
@@ -579,6 +583,22 @@ namespace SXC::Ui {
 
     bool Visible() {
         return s_visible;
+    }
+
+    void ItemTooltip(const char* format, ...) {
+        if (!ImGui::BeginItemTooltip()) {
+            return;
+        }
+
+        char text[2048];
+        va_list args;
+        va_start(args, format);
+        std::vsnprintf(text, sizeof(text), format, args);
+        va_end(args);
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 35.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
     }
 
     bool WndProc(void* hwnd, uint32_t message, uintptr_t wparam, intptr_t lparam) {

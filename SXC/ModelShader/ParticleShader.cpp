@@ -20,6 +20,13 @@ namespace SXC::ParticleShader {
         return Setting().Get();
     }
 
+    float ParticleAirWind() {
+        static SXC::Settings::Float s_setting("Model", "ParticleAirWind", 3.0f, 0.0f, 20.0f, "Particles: air wind speed (yd/s)",
+            "The wind's speed at strength 1 for emitters the particle editor gives air wind: they drift towards the wind's "
+            "strength x (1 + gust) x this, as fast as their drag lets them. The physics bodies' default is the same, 3.");
+        return s_setting.Get();
+    }
+
     float ParticleWind() {
         static SXC::Settings::Float s_setting("Model", "ParticleWind", 3.0f, 0.0f, 10.0f, "Particles: dynamic wind strength",
             "How strongly our wind drifts retail particles that ask for dynamic wind (smoke, embers, leaves): the wind's strength "

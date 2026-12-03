@@ -17,6 +17,9 @@ namespace SXC::ParticleShader {
     // x this, in yd/s^2. Retail's callback scale isn't known. 0 turns it off (they then drift without wind, as their
     // static wind is ignored under the flag).
     float ParticleWind();
+    // Model/ParticleAirWind: the wind's speed in yd/s at strength 1 for the particle editor's air wind (drag towards the
+    // wind's velocity; CParticleEmitter2::m_sxcOverride.airWind).
+    float ParticleAirWind();
 
     // Retail's particle program: 0 Particle_Mod (one texture), 1 the multi-texture one (flag 0x10000000: colour t0 x t1, or
     // x t2 too with kThreeColours; alpha t0 x t1 x t2; x2 each, x4 under kColourX4 / kAlphaX4).

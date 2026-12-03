@@ -39,6 +39,7 @@
 #include "WoW/Source/DB/DBClient/DBClient.h"
 #include "WoW/Source/Object/ObjectClient/Types.h"
 #include "SXC/Cover/Cover.h"  // SXC: effects at units' feet onto the covers
+#include "SXC/Particles/ParticleOverrides.h"  // SXC: the particle editor's overrides
 #include "WarcraftXL/Seams.h"
 
 // STATIC: 0x00A45570
@@ -5834,6 +5835,8 @@ void CM2Model::AnimateParticleST(float deltaTime, uint32_t index) {
     static C44Matrix s_emitterRotation(0.0f, 1.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
 
     transform = s_emitterRotation * transform;
+    // Not in the original: SXC. The particle editor's overrides, over what the tracks set above (kb: particle-editor).
+    SXC::ParticleOverrides::Apply(this, index, *particleData, emitter);
     emitter->Update(deltaTime, transform, *reinterpret_cast<const C3Vector*>(&this->m_scene->m_viewInv.d0), static_cast<const C44Matrix*>(this->m_frameOfReference));
 
     uint32_t modelCount = emitter->GetNumParticleModels();

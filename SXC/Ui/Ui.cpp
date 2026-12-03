@@ -60,6 +60,12 @@ namespace {
     int s_view = kViewModule;
     int s_selected = -1;
 
+    struct Markers {
+        bool (*active)();
+        SXC::Ui::DrawFn draw;
+    };
+    std::vector<Markers> s_markers;
+
     // Overlay state.
     HWND s_hwnd;
     bool s_visible;
@@ -644,8 +650,18 @@ namespace SXC::Ui {
         return false;
     }
 
+    void AddMarkers(bool (*active)(), DrawFn draw) {
+        s_markers.push_back(Markers{ active, draw });
+    }
+
     void RenderVulkan(VkCommandBuffer cmd, const VulkanTarget& target) {
-        if (!s_visible || !s_hwnd || !cmd) {
+        bool markers = false;
+
+        for (const Markers& m : s_markers) {
+            markers |= m.active();
+        }
+
+        if ((!s_visible && !markers) || !s_hwnd || !cmd) {
             return;
         }
 
@@ -670,9 +686,17 @@ namespace SXC::Ui {
         ImGui::NewFrame();
 
         ImGuiIO& io = ImGui::GetIO();
-        io.MouseDrawCursor = io.WantCaptureMouse;
+        io.MouseDrawCursor = s_visible && io.WantCaptureMouse;
 
-        DrawOverlay();
+        if (s_visible) {
+            DrawOverlay();
+        }
+
+        for (const Markers& m : s_markers) {
+            if (m.active()) {
+                m.draw(nullptr);
+            }
+        }
 
         ImGui::Render();
         ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);

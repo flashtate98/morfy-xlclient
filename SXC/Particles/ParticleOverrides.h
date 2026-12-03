@@ -12,18 +12,22 @@ namespace SXC::Data {
     class Table;
 }
 
-// The particle editor's overrides (kb: particle-editor): the ParticleOverrides cdbc table, one row per changed setting of
-// one emitter of one model - model path, emitter index, field, key, four values, a binding, flags - and their
-// application each frame. A model without rows is untouched; deleting a setting's rows restores the model's own value.
-// A row with a binding (SXC/Conditions/Bindings) applies by the binding's value: 0 the model's own, 1 the row's setting
-// (gravity and the winds: the row's x the value; "Off": the rate thinned by it).
+// The particle editor's lines (kb: particle-editor) and their application each frame.
+//
+// Per property ("field") of an emitter there are four single values - base (=), flat (x), min, max - each set at most
+// once by the emitter's role and once by the emitter itself (the emitter's wins), and any number of curve lines (x a
+// curve, SXC/Conditions/Curves), which multiply. Applied = clamp(base x flat x curves, min, max); without a base, the
+// model's own value. A model without lines is untouched; deleting a line restores the model's own value.
+//
+// Tables: ParticleOverrides (the lines: an emitter's by model + emitter, or a role's by Role), ParticleRoles (named
+// lists of lines), ParticleEmitterRoles (which emitter has which role).
 namespace SXC::ParticleOverrides {
-    // The settings an override can change. The ids are stored in the table: never renumber, only append.
+    // The settings a line can change. The ids are stored in the table: never renumber, only append.
     enum Field : uint32_t {
-        FieldOff = 1,               // the emitter emits nothing (its live particles finish)
-        FieldGravity = 2,           // yd/s2 straight down (3.3.5's gravity; a retail sideways gravity turned off)
-        FieldGravityVector = 3,     // a gravity vector in the emitter's own axes (retail's sideways gravity)
-        FieldDynamicWind = 4,       // "as retail": our wind as an acceleration (retail's dynamic-wind flag's stand-in), x value 0
+        FieldOff = 1,               // how much the emitter is off, 0..1 (1 = emits nothing; between: thinned out)
+        FieldGravity = 2,           // yd/s2 straight down in the world (a base); factors alone scale the model's gravity
+        FieldGravityVector = 3,     // a gravity vector in the world's axes (a base); factors scale its length
+        FieldDynamicWind = 4,       // "as retail": our wind as an acceleration (retail's dynamic-wind flag's stand-in), x the value
         FieldEmissionRate = 5,      // particles per second
         FieldEmissionRateVariation = 6,
         FieldLife = 7,              // seconds
@@ -35,36 +39,54 @@ namespace SXC::ParticleOverrides {
         FieldCount
     };
 
+    // What a line is. Stored: never renumber. Rows from before kinds existed read 0, a base - as they were.
+    enum Kind : uint32_t {
+        KindBase = 0,
+        KindFlat = 1,
+        KindMin = 2,
+        KindMax = 3,
+        KindCurve = 4,
+    };
+
     struct FieldInfo {
         uint32_t id;
         const char* name;
-        uint32_t values;            // how many of the four values it reads (0: none)
+        uint32_t values;            // how many of the four values a base reads (0: none)
         float minimum, maximum;     // the editor's slider range
         const char* tooltip;
     };
     // Null for an unknown id.
     const FieldInfo* InfoOf(uint32_t id);
     const FieldInfo* FieldList(uint32_t& count);
+    const char* KindName(uint32_t kind);   // "=", "x", "min", "max", "curve"
 
-    // The table's columns.
-    enum Column { ColumnModel, ColumnEmitter, ColumnField, ColumnKey, ColumnValue, ColumnBinding, ColumnFlags };
+    // The ParticleOverrides columns.
+    enum Column { ColumnModel, ColumnEmitter, ColumnField, ColumnKey, ColumnValue, ColumnBinding, ColumnFlags, ColumnKind, ColumnCurve, ColumnRole, ColumnCount };
     int IndexOf(Column column);
     constexpr uint32_t kFlagDisabled = 0x1;
 
-    // SXC::Startup: registers the table and the setting.
+    // SXC::Startup: registers the tables and the setting.
     void Register();
     Data::Table* Table();
-    // Whether overrides are applied at all (the setting; off: every emitter as its model has it).
+    Data::Table* RoleTable();
+    Data::Table* AssignmentTable();
+    // Whether lines are applied at all (the setting; off: every emitter as its model has it).
     bool Enabled();
 
     // The key a model's rows carry: its path in lower case with '\', .mdx as .m2.
     std::string ModelKey(const char* fileName);
 
-    // CM2Model::AnimateParticleST, after the tracks set the emitter's values and before Update: this frame's overrides
-    // on emitter `index`, and the model's own values back for the settings that lost theirs. `transform`: the emitter's
-    // in the world (where its bindings read the wind).
-    void Apply(const CM2Model* model, uint32_t index, const M2Particle& data, CParticleEmitter2* emitter, const C44Matrix& transform);
+    // The role emitter `emitter` of the model `key` has (0: none).
+    uint32_t RoleOf(const std::string& key, uint32_t emitter);
+    // The role's name ("#id" without one, "" for a missing row).
+    std::string RoleName(uint32_t role);
 
-    // How much a row with this binding applies at a spot (1 without one or when its row is missing).
-    float Weight(uint32_t binding, float x, float y, float z);
+    // The model's own value of a field (what applies without lines): the emitter's saved value once lines touched it,
+    // its current one otherwise. A field's first value; gravity as its strength.
+    float OwnValue(const CParticleEmitter2* emitter, uint32_t field);
+
+    // CM2Model::AnimateParticleST, after the tracks set the emitter's values and before Update: this frame's lines on
+    // emitter `index`, and the model's own values back for the fields that lost theirs. `transform`: the emitter's in
+    // the world (where its curves read the wind).
+    void Apply(const CM2Model* model, uint32_t index, const M2Particle& data, CParticleEmitter2* emitter, const C44Matrix& transform);
 }

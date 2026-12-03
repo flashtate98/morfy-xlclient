@@ -13,11 +13,12 @@
 #include "Engine/Source/Retail/SourceContext.h"
 #endif
 #include "SXC/Api/sxc_world.h"
-#include "SXC/Conditions/Bindings.h"
+#include "SXC/Conditions/Curves.h"
 #include "SXC/Data/Data.h"
 #include "SXC/Particles/ParticleOverrides.h"
 #include "SXC/ThirdParty/imgui/imgui.h"
 #include "SXC/Ui/Ui.h"
+#include "SXC/Web/Web.h"
 #include "SXC/World/World.h"
 #include "Engine/Source/Model2/M2Data.h"
 #include "Engine/Source/Model2/M2Model.h"
@@ -42,9 +43,6 @@ namespace {
     const CM2Model* g_selected = nullptr;
     int g_emitter = -1;
     std::string g_status;
-    std::string g_bindingStatus;
-    C3Vector g_at;          // where the bindings' live values are read: the selected emitter, else the player
-    bool g_atValid = false;
 
     struct Found {
         CM2Model* model;
@@ -86,7 +84,7 @@ namespace {
         return std::sqrt(x * x + y * y + z * z);
     }
 
-    void Collect(CM2Model* model, int depth, const C3Vector& player, std::vector<Found>& out) {
+    void Collect(CM2Model* model, int depth, const C3Vector& player, std::vector<Found>& out, float range = g_range) {
         if (!model || depth > kMaxAttachDepth) {
             return;
         }
@@ -97,13 +95,13 @@ namespace {
         if (!listed && Current(model)) {
             const float distance = Distance(EmitterAt(model, 0), player);
 
-            if (distance <= g_range) {
+            if (distance <= range) {
                 out.push_back(Found{ model, distance });
             }
         }
 
         for (CM2Model* child = model->m_attachList; child; child = child->m_attachNext) {
-            Collect(child, depth + 1, player, out);
+            Collect(child, depth + 1, player, out, range);
         }
     }
 
@@ -167,7 +165,8 @@ namespace {
         for (uint32_t i = 0; i < table.RowCount(); i++) {
             const SXC::Data::Row row = table.At(i);
 
-            if ((emitter < 0 || row.Uint(index) == static_cast<uint32_t>(emitter)) && ModelKey(row.String(model).c_str()) == key) {
+            if (row.Uint(IndexOf(ColumnRole)) == 0 && (emitter < 0 || row.Uint(index) == static_cast<uint32_t>(emitter)) &&
+                ModelKey(row.String(model).c_str()) == key) {
                 out.push_back(i);
             }
         }
@@ -206,6 +205,7 @@ namespace {
             case FieldSpeedVariation: v[0] = e->m_params.m_variation; break;
             case FieldDrag: v[0] = e->m_drag; break;
             case FieldAirWind: v[0] = 1.0f; v[1] = 0.0f; break;   // the wind as it blows, the emitter's own drag
+            case FieldOff: v[0] = 1.0f; break;
             default: break;
         }
 
@@ -247,282 +247,6 @@ namespace {
                 std::snprintf(text, sizeof(text), "%u", i);
                 draw->AddText(ImVec2(p.x + 8.0f, p.y - 7.0f), colour, text);
             }
-        }
-    }
-
-    // --- bindings -------------------------------------------------------------------------------------------------------
-
-    // "x0.85 (sky light 0.23)": a binding's live value at g_at, or why there's none.
-    std::string BindingNow(uint32_t id) {
-        float value = 0.0f, input = 0.0f;
-
-        if (!g_atValid) {
-            return "not in the world";
-        }
-
-        if (!SXC::Bindings::Value(id, g_at.x, g_at.y, g_at.z, value, &input)) {
-            return "missing";
-        }
-
-        SXC::Data::Table* bindings = SXC::Bindings::Table();
-        const SXC::Data::Row row = bindings ? bindings->Find(id) : SXC::Data::Row();
-        const SXC::Bindings::InputInfo* info = row ? SXC::Bindings::InputOf(row.Uint("Input")) : nullptr;
-        char text[96];
-        std::snprintf(text, sizeof(text), "x%.2f (%s %.2f)", value, info ? info->name : "?", input);
-        return text;
-    }
-
-    // A setting row's binding: a combo of the Bindings table's rows, and its value now.
-    void DrawBindingPicker(SXC::Data::Row& row) {
-        SXC::Data::Table* bindings = SXC::Bindings::Table();
-        const int column = IndexOf(ColumnBinding);
-        const uint32_t bound = row.Uint(column);
-
-        if (!bindings) {
-            return;
-        }
-
-        std::string label = bound ? SXC::Bindings::NameOf(bound) : "always";
-
-        if (bound && label.empty()) {
-            label = "#" + std::to_string(bound) + " (missing)";
-        }
-
-        ImGui::SetNextItemWidth(130.0f);
-
-        if (ImGui::BeginCombo("##binding", label.c_str())) {
-            if (ImGui::Selectable("always", bound == 0)) {
-                row.SetUint(column, 0, 0);
-            }
-
-            for (uint32_t i = 0; i < bindings->RowCount(); i++) {
-                const SXC::Data::Row b = bindings->At(i);
-                const std::string name = SXC::Bindings::NameOf(b.Id());
-                ImGui::PushID(static_cast<int>(b.Id()));
-
-                if (ImGui::Selectable(name.c_str(), bound == b.Id())) {
-                    row.SetUint(column, 0, b.Id());
-                }
-
-                SXC::Ui::ItemTooltip("%s", BindingNow(b.Id()).c_str());
-                ImGui::PopID();
-            }
-
-            ImGui::EndCombo();
-        }
-
-        SXC::Ui::ItemTooltip("How much this setting applies, by the world (a binding, below under Bindings): 0 = the model's own, "
-                             "1 = this row's, blended between. Gravity and the winds: this row's x the binding. Off: the emitter "
-                             "thinned out by it (1 = off) - torches lit at night are Off bound to a \"day\" binding. always: no "
-                             "binding.");
-
-        if (bound) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", BindingNow(bound).c_str());
-        }
-    }
-
-    struct Preset {
-        const char* name;
-        uint32_t input;
-        float from, to;
-        uint32_t curve;
-        float fade;
-        const char* tooltip;
-    };
-
-    constexpr Preset kPresets[] = {
-        { "day", SXC::Bindings::InputSkyLight, 0.25f, 0.4f, SXC::Bindings::CurveSmooth, 0.0f,
-          "Sky light 0.25 -> 0.4: 0 at night, 1 by day (smooth). Off bound to it: lit at night only. Tune From / To by the live "
-          "sky light." },
-        { "night", SXC::Bindings::InputSkyLight, 0.4f, 0.25f, SXC::Bindings::CurveSmooth, 0.0f,
-          "Sky light 0.4 -> 0.25: 0 by day, 1 at night." },
-        { "night (clock)", SXC::Bindings::InputTimeOfDay, 20.0f, 6.0f, SXC::Bindings::CurveWindow, 1.0f,
-          "1 from 20:00 to 6:00 on the sky's clock, an hour's fade at each end - the same everywhere, dark zones or not." },
-        { "wind", SXC::Bindings::InputWind, 0.0f, 1.0f, SXC::Bindings::CurveLinear, 0.0f, "The wind's strength, 0 calm -> 1 strong." },
-        { "strong wind", SXC::Bindings::InputWind, 0.5f, 1.0f, SXC::Bindings::CurveSmooth, 0.0f, "0 below half strength, 1 at full." },
-        { "rain", SXC::Bindings::InputRain, 0.0f, 1.0f, SXC::Bindings::CurveLinear, 0.0f, "The rain's intensity." },
-    };
-
-    void AddBinding(SXC::Data::Table& table, const Preset* preset) {
-        const SXC::Data::Schema& schema = table.GetSchema();
-        SXC::Data::Row row = table.Add();
-        const std::string name = preset ? preset->name : "binding " + std::to_string(row.Id());
-        row.SetString(schema.IndexOf("Name"), 0, name.c_str());
-
-        if (preset) {
-            row.SetUint(schema.IndexOf("Input"), 0, preset->input);
-            row.SetFloat(schema.IndexOf("From"), 0, preset->from);
-            row.SetFloat(schema.IndexOf("To"), 0, preset->to);
-            row.SetUint(schema.IndexOf("Curve"), 0, preset->curve);
-            row.SetFloat(schema.IndexOf("Fade"), 0, preset->fade);
-        }
-    }
-
-    void DrawBindings() {
-        SXC::Data::Table* table = SXC::Bindings::Table();
-
-        if (!table || !ImGui::CollapsingHeader("Bindings (values from the world)")) {
-            return;
-        }
-
-        ImGui::TextWrapped("A binding reads the world (wind, time of day, sky light, weather) and gives a value: From..To of the "
-                           "input through the curve onto Low..High. Setting rows pick one; one binding drives any number of "
-                           "rows. Live values at %s.", g_atValid ? (g_emitter >= 0 ? "the selected emitter" : "you") : "-");
-        ImGui::TextDisabled("Bindings: %u rows%s", table->RowCount(), table->HasChanges() ? ", unsaved changes" : "");
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!table->HasChanges());
-
-        if (ImGui::SmallButton("Save##bindings")) {
-            std::string error;
-            g_bindingStatus = table->Save(&error) ? "saved" : "not saved: " + error;
-        }
-
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!table->CanUndo());
-
-        if (ImGui::SmallButton("Undo##bindings")) {
-            table->Undo();
-        }
-
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!table->CanRedo());
-
-        if (ImGui::SmallButton("Redo##bindings")) {
-            table->Redo();
-        }
-
-        ImGui::EndDisabled();
-
-        if (!g_bindingStatus.empty()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", g_bindingStatus.c_str());
-        }
-
-        const SXC::Data::Schema& schema = table->GetSchema();
-        const int nameColumn = schema.IndexOf("Name"), inputColumn = schema.IndexOf("Input"), fromColumn = schema.IndexOf("From"),
-                  toColumn = schema.IndexOf("To"), curveColumn = schema.IndexOf("Curve"), fadeColumn = schema.IndexOf("Fade"),
-                  lowColumn = schema.IndexOf("Low"), highColumn = schema.IndexOf("High");
-        int remove = -1;
-
-        if (table->RowCount() &&
-            ImGui::BeginTable("bindings", 10, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit)) {
-            for (const char* h : { "name", "input", "from", "to", "curve", "fade", "low", "high", "now", "" }) {
-                ImGui::TableSetupColumn(h);
-            }
-
-            ImGui::TableHeadersRow();
-            uint32_t inputCount = 0;
-            const SXC::Bindings::InputInfo* inputs = SXC::Bindings::InputList(inputCount);
-
-            for (uint32_t i = 0; i < table->RowCount(); i++) {
-                SXC::Data::Row row = table->At(i);
-                const SXC::Bindings::InputInfo* input = SXC::Bindings::InputOf(row.Uint(inputColumn));
-                const float lo = input ? input->minimum : 0.0f, hi = input ? input->maximum : 1.0f, speed = (hi - lo) / 400.0f;
-                ImGui::PushID(static_cast<int>(row.Id()));
-                ImGui::TableNextRow();
-
-                ImGui::TableNextColumn();
-                char name[64];
-                std::snprintf(name, sizeof(name), "%s", row.String(nameColumn).c_str());
-                ImGui::SetNextItemWidth(110.0f);
-
-                if (ImGui::InputText("##name", name, sizeof(name))) {
-                    row.SetString(nameColumn, 0, name);
-                }
-
-                ImGui::TableNextColumn();
-                ImGui::SetNextItemWidth(100.0f);
-
-                if (ImGui::BeginCombo("##input", input ? input->name : "?")) {
-                    for (uint32_t k = 0; k < inputCount; k++) {
-                        if (ImGui::Selectable(inputs[k].name, input == &inputs[k])) {
-                            row.SetUint(inputColumn, 0, inputs[k].id);
-                        }
-
-                        SXC::Ui::ItemTooltip("%s", inputs[k].tooltip);
-                    }
-
-                    ImGui::EndCombo();
-                }
-
-                if (input) {
-                    SXC::Ui::ItemTooltip("%s", input->tooltip);
-                }
-
-                const auto drag = [&row](const char* id, int column, float speedOf, float minimum, float maximum, const char* tip) {
-                    ImGui::TableNextColumn();
-                    float v = row.Float(column);
-                    ImGui::SetNextItemWidth(60.0f);
-
-                    if (ImGui::DragFloat(id, &v, speedOf, minimum, maximum, "%.2f")) {
-                        row.SetFloat(column, 0, v);
-                    }
-
-                    SXC::Ui::ItemTooltip("%s", tip);
-                };
-
-                drag("##from", fromColumn, speed, lo, hi, "The input where the curve starts (0). Above To: backwards.");
-                drag("##to", toColumn, speed, lo, hi, "The input where the curve ends (1).");
-
-                ImGui::TableNextColumn();
-                const uint32_t curve = row.Uint(curveColumn);
-                ImGui::SetNextItemWidth(80.0f);
-
-                if (ImGui::BeginCombo("##curve", SXC::Bindings::CurveName(curve))) {
-                    for (uint32_t c = SXC::Bindings::CurveLinear; c <= SXC::Bindings::CurveWindow; c++) {
-                        if (ImGui::Selectable(SXC::Bindings::CurveName(c), curve == c)) {
-                            row.SetUint(curveColumn, 0, c);
-                        }
-                    }
-
-                    ImGui::EndCombo();
-                }
-
-                SXC::Ui::ItemTooltip("linear / smooth: From -> 0, To -> 1. step: 0 or 1, switching halfway. window: 1 inside From..To, "
-                                     "0 outside, eased over Fade (the time of day wraps past midnight).");
-
-                ImGui::BeginDisabled(curve != SXC::Bindings::CurveWindow);
-                drag("##fade", fadeColumn, speed, 0.0f, hi - lo, "window: how far inside the window it takes to reach 1.");
-                ImGui::EndDisabled();
-                drag("##low", lowColumn, 0.01f, -10.0f, 10.0f, "The value at 0 (for a setting row: 0 = the model's own).");
-                drag("##high", highColumn, 0.01f, -10.0f, 10.0f, "The value at 1 (for a setting row: 1 = the row's setting).");
-
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(BindingNow(row.Id()).c_str());
-                ImGui::TableNextColumn();
-
-                if (ImGui::SmallButton("x")) {
-                    remove = static_cast<int>(i);
-                }
-
-                SXC::Ui::ItemTooltip("Delete the binding (rows using it then apply fully, shown as missing).");
-                ImGui::PopID();
-            }
-
-            ImGui::EndTable();
-        }
-
-        if (remove >= 0) {
-            table->Remove(static_cast<uint32_t>(remove));
-        }
-
-        if (ImGui::Button("New binding")) {
-            AddBinding(*table, nullptr);
-        }
-
-        for (const Preset& p : kPresets) {
-            ImGui::SameLine();
-            char label[48];
-            std::snprintf(label, sizeof(label), "+ %s", p.name);
-
-            if (ImGui::SmallButton(label)) {
-                AddBinding(*table, &p);
-            }
-
-            SXC::Ui::ItemTooltip("%s", p.tooltip);
         }
     }
 
@@ -651,6 +375,12 @@ namespace {
                             e->m_sxcOverride.worldGravity ? " (world)" : e->m_sxcRetail.gravityVector ? " (emitter, sideways)" : " (emitter, down)", e->m_drag);
         ImGui::TextDisabled("particles live in %s", (e->m_flags & 0x200) ? "the emitter's space (they move with it)" : "the world (or the model's frame)");
 
+        if (const uint32_t role = RoleOf(key, static_cast<uint32_t>(g_emitter))) {
+            ImGui::Text("Role: %s", RoleName(role).c_str());
+            SXC::Ui::ItemTooltip("The role's lines apply too (its single values under this emitter's own). Roles, curves and "
+                                 "all lines: the web page (Client -> Web).");
+        }
+
         const int fieldColumn = IndexOf(ColumnField), valueColumn = IndexOf(ColumnValue), flagsColumn = IndexOf(ColumnFlags);
         std::vector<uint32_t> remove;
         uint32_t present = 0;
@@ -668,37 +398,44 @@ namespace {
             SXC::Ui::ItemTooltip("Applied; off: kept but not applied (work in progress).");
             ImGui::SameLine();
 
+            const uint32_t kind = row.Uint(IndexOf(ColumnKind));
+
             if (!info) {
                 ImGui::TextDisabled("unknown setting %u", row.Uint(fieldColumn));
             } else {
-                present |= 1u << info->id;
+                present |= kind == KindBase ? 1u << info->id : 0u;
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextUnformatted(info->name);
                 SXC::Ui::ItemTooltip("%s", info->tooltip);
+                ImGui::SameLine(190.0f);
+                ImGui::TextDisabled("%s", KindName(kind));
+                ImGui::SameLine(250.0f);
 
-                if (info->values) {
+                if (kind == KindCurve) {
+                    const std::string curve = SXC::Curves::NameOf(row.Uint(IndexOf(ColumnCurve)));
+                    ImGui::Text("%s", curve.empty() ? "(missing curve)" : curve.c_str());
+                    SXC::Ui::ItemTooltip("Curves are edited on the web page (Client -> Web).");
+                } else {
+                    const uint32_t values = kind == KindBase ? std::max(info->values, 1u) : 1u;
                     float v[4];
 
                     for (uint32_t k = 0; k < 4; k++) {
                         v[k] = row.Float(valueColumn, k);
                     }
 
-                    ImGui::SameLine(190.0f);
-                    ImGui::SetNextItemWidth(info->values == 1 ? 160.0f : 260.0f);
-                    const float speed = (info->maximum - info->minimum) / 400.0f;
-                    bool changed = info->values == 1   ? ImGui::DragFloat("##v", v, speed, info->minimum, info->maximum, "%.3f")
-                                   : info->values == 2 ? ImGui::DragFloat2("##v", v, speed, info->minimum, info->maximum, "%.3f")
-                                                       : ImGui::DragFloat3("##v", v, speed, info->minimum, info->maximum, "%.3f");
+                    ImGui::SetNextItemWidth(values == 1 ? 160.0f : 260.0f);
+                    const float lo = kind == KindFlat ? 0.0f : info->minimum, hi = kind == KindFlat ? 4.0f : info->maximum;
+                    const float speed = (hi - lo) / 400.0f;
+                    bool changed = values == 1   ? ImGui::DragFloat("##v", v, speed, lo, hi, "%.3f")
+                                   : values == 2 ? ImGui::DragFloat2("##v", v, speed, lo, hi, "%.3f")
+                                                 : ImGui::DragFloat3("##v", v, speed, lo, hi, "%.3f");
 
                     if (changed) {
-                        for (uint32_t k = 0; k < info->values; k++) {
+                        for (uint32_t k = 0; k < values; k++) {
                             row.SetFloat(valueColumn, k, v[k]);
                         }
                     }
                 }
-
-                ImGui::SameLine(info->values == 0 ? 190.0f : (info->values == 1 ? 360.0f : 460.0f));
-                DrawBindingPicker(row);
             }
 
             ImGui::SameLine();
@@ -759,7 +496,227 @@ namespace {
     }
 }
 
+// --- the web page's readouts and commands (kb: web-tools) -------------------------------------------------------------------
+
+namespace {
+    bool g_webMarker = false;   // the page selected a model: circle its emitters with the overlay hidden too
+
+    std::string IdOf(const CM2Model* model) {
+        char text[24];
+        std::snprintf(text, sizeof(text), "%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(model)));
+        return text;
+    }
+
+    // Every posed model with emitters within `range` of the player, nearest first.
+    bool Near(float range, std::vector<Found>& found) {
+        C3Vector player;
+        const CM2Scene* scene = World::s_m2Scene;
+
+        if (!scene || !Player(player)) {
+            return false;
+        }
+
+        for (CM2Model* model = scene->m_modelList; model; model = model->m_sceneNext) {
+            Collect(model, 0, player, found, range);
+        }
+
+        std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.distance < b.distance; });
+        return true;
+    }
+
+    // The model a page names by id, if it's still in the scene and posed (never a pointer taken on trust).
+    CM2Model* ModelById(const std::string& id) {
+        const uintptr_t wanted = static_cast<uintptr_t>(std::strtoull(id.c_str(), nullptr, 16));
+        std::vector<Found> found;
+
+        if (!wanted || !Near(1e9f, found)) {
+            return nullptr;
+        }
+
+        for (const Found& f : found) {
+            if (reinterpret_cast<uintptr_t>(f.model) == wanted) {
+                return f.model;
+            }
+        }
+
+        return nullptr;
+    }
+
+    std::string ModelsReadout(const std::string& arg) {
+        const float range = arg.empty() ? 40.0f : std::max(1.0f, static_cast<float>(std::atof(arg.c_str())));
+        std::vector<Found> found;
+
+        if (!Near(range, found)) {
+            return "{\"inWorld\":false,\"models\":[]}";
+        }
+
+        SXC::Data::Table* table = SXC::ParticleOverrides::Table();
+        std::vector<uint32_t> rows;
+        std::string out = "{\"inWorld\":true,\"selected\":{\"model\":" + SXC::Web::Quote(g_selected ? IdOf(g_selected) : "") +
+                          ",\"emitter\":" + std::to_string(g_emitter) + "},\"models\":[";
+
+        for (size_t i = 0; i < found.size(); i++) {
+            const CM2Model* m = found[i].model;
+            const std::string key = ModelKey(m->m_shared->m_fileName);
+
+            if (table) {
+                RowsOf(*table, key, -1, rows);
+            }
+
+            out += i ? "," : "";
+            out += "{\"id\":" + SXC::Web::Quote(IdOf(m)) + ",\"name\":" + SXC::Web::Quote(NameOf(m)) + ",\"key\":" + SXC::Web::Quote(key);
+            out += ",\"distance\":" + SXC::Web::Number(found[i].distance) + ",\"emitters\":" + std::to_string(EmitterCount(m));
+            out += ",\"lines\":" + std::to_string(table ? rows.size() : 0) + "}";
+        }
+
+        return out + "]}";
+    }
+
+    const char* WindMode(const CParticleEmitter2* e) {
+        const bool dynamic = (e->m_sxcRetail.retail && (e->m_sxcRetail.flags & 0x80000000u)) || e->m_sxcOverride.wind;
+        return e->m_sxcOverride.airWind ? "air" : dynamic ? "as retail" : (e->m_windTime > 0.0f ? "static" : "none");
+    }
+
+    std::string EmittersReadout(const std::string& arg) {
+        CM2Model* model = ModelById(arg);
+
+        if (!model) {
+            return "{\"error\":\"the model is gone (out of range, or unloaded)\"}";
+        }
+
+        const std::string key = ModelKey(model->m_shared->m_fileName);
+        const M2Data* data = model->m_shared->m_data;
+        uint32_t fieldCount = 0, inputCount = 0;
+        const FieldInfo* fields = FieldList(fieldCount);
+        const SXC::Curves::InputInfo* inputs = SXC::Curves::InputList(inputCount);
+        std::string out = "{\"id\":" + SXC::Web::Quote(IdOf(model)) + ",\"name\":" + SXC::Web::Quote(NameOf(model)) + ",\"key\":" + SXC::Web::Quote(key);
+        out += ",\"emitters\":[";
+
+        for (uint32_t i = 0; i < EmitterCount(model); i++) {
+            const CParticleEmitter2* e = model->m_particleEmitters[i];
+            const C3Vector at = EmitterAt(model, i);
+            out += i ? "," : "";
+
+            if (!e) {
+                out += "null";
+                continue;
+            }
+
+            out += "{\"index\":" + std::to_string(i) + ",\"texture\":" + SXC::Web::Quote(TextureOf(model, i));
+            out += ",\"bone\":" + std::to_string(data->m_particles[i].m_boneIndex);
+            out += ",\"live\":" + std::to_string(const_cast<CParticleEmitter2*>(e)->m_liveList.Count());
+            out += ",\"wind\":" + SXC::Web::Quote(WindMode(e));
+            out += ",\"role\":" + std::to_string(RoleOf(key, i));
+            out += ",\"position\":[" + SXC::Web::Number(at.x) + "," + SXC::Web::Number(at.y) + "," + SXC::Web::Number(at.z) + "]";
+            // What applies now (after the lines), and the model's own (what applies without them).
+            out += ",\"now\":{";
+            const float now[] = { 0.0f, 0.0f, e->m_params.m_gravity, e->m_params.m_gravity, e->m_sxcOverride.wind ? e->m_sxcOverride.windScale : 0.0f,
+                                  e->m_params.m_emissionRate, e->m_params.m_emissionRateVariation, e->m_params.m_life, e->m_params.m_lifeVariation,
+                                  e->m_params.m_speed, e->m_params.m_variation, e->m_drag, e->m_sxcOverride.airWind ? e->m_sxcOverride.airScale : 0.0f };
+
+            for (uint32_t f = 0; f < fieldCount; f++) {
+                out += f ? "," : "";
+                out += "\"" + std::to_string(fields[f].id) + "\":" + SXC::Web::Number(fields[f].id < sizeof(now) / sizeof(now[0]) ? now[fields[f].id] : 0.0f);
+            }
+
+            out += "},\"own\":{";
+
+            for (uint32_t f = 0; f < fieldCount; f++) {
+                out += f ? "," : "";
+                out += "\"" + std::to_string(fields[f].id) + "\":" + SXC::Web::Number(OwnValue(e, fields[f].id));
+            }
+
+            // The inputs where the emitter is (the wind differs by spot).
+            out += "},\"inputs\":{";
+
+            for (uint32_t k = 0; k < inputCount; k++) {
+                out += k ? "," : "";
+                out += "\"" + std::to_string(inputs[k].id) + "\":" + SXC::Web::Number(SXC::Curves::Read(inputs[k].id, at.x, at.y, at.z));
+            }
+
+            out += "}}";
+        }
+
+        return out + "]}";
+    }
+
+    // The schema of fields and inputs, for the page to build its menus from the client's own lists.
+    std::string SchemaReadout(const std::string&) {
+        uint32_t fieldCount = 0, inputCount = 0;
+        const FieldInfo* fields = FieldList(fieldCount);
+        const SXC::Curves::InputInfo* inputs = SXC::Curves::InputList(inputCount);
+        std::string out = "{\"fields\":[";
+
+        for (uint32_t f = 0; f < fieldCount; f++) {
+            out += f ? "," : "";
+            out += "{\"id\":" + std::to_string(fields[f].id) + ",\"name\":" + SXC::Web::Quote(fields[f].name) + ",\"values\":" +
+                   std::to_string(fields[f].values) + ",\"min\":" + SXC::Web::Number(fields[f].minimum) + ",\"max\":" +
+                   SXC::Web::Number(fields[f].maximum) + ",\"tooltip\":" + SXC::Web::Quote(fields[f].tooltip) + "}";
+        }
+
+        out += "],\"inputs\":[";
+
+        for (uint32_t k = 0; k < inputCount; k++) {
+            out += k ? "," : "";
+            out += "{\"id\":" + std::to_string(inputs[k].id) + ",\"name\":" + SXC::Web::Quote(inputs[k].name) + ",\"min\":" +
+                   SXC::Web::Number(inputs[k].minimum) + ",\"max\":" + SXC::Web::Number(inputs[k].maximum) + ",\"wraps\":" +
+                   (inputs[k].wraps ? "true" : "false") + ",\"local\":" + (inputs[k].local ? "true" : "false") + ",\"tooltip\":" +
+                   SXC::Web::Quote(inputs[k].tooltip) + "}";
+        }
+
+        return out + "]}";
+    }
+
+    // "model:emitter" selects (the Particles panel follows, the emitters are circled over the world); "" clears.
+    std::string SelectCommand(const std::string& arg) {
+        if (arg.empty()) {
+            g_webMarker = false;
+            return "{\"ok\":true}";
+        }
+
+        const size_t colon = arg.find(':');
+        CM2Model* model = ModelById(arg.substr(0, colon));
+
+        if (!model) {
+            return "{\"error\":\"the model is gone (out of range, or unloaded)\"}";
+        }
+
+        g_selected = model;
+        g_emitter = colon == std::string::npos ? -1 : std::atoi(arg.c_str() + colon + 1);
+        g_webMarker = true;
+        return "{\"ok\":true}";
+    }
+
+    bool MarkerActive() {
+        if (!g_webMarker || !g_selected) {
+            return false;
+        }
+
+        // Still in the scene (never draw from a freed model): the check walks the scene list, only while a page selected one.
+        if (!ModelById(IdOf(g_selected))) {
+            g_webMarker = false;
+            return false;
+        }
+
+        return true;
+    }
+
+    void DrawMarker(void*) {
+        if (Current(g_selected)) {
+            DrawEmitters(g_selected, true);
+        }
+    }
+}
+
 namespace SXC::ParticleView {
+    void Register() {
+        SXC::Web::AddReadout("particles.schema", "The particle fields and the curves' inputs.", SchemaReadout);
+        SXC::Web::AddReadout("particles.models", "The models with emitters near the player (arg: the range in yd, 40), nearest first.", ModelsReadout);
+        SXC::Web::AddReadout("particles.emitters", "A model's emitters (arg: its id): live values, the model's own, the inputs there.", EmittersReadout);
+        SXC::Web::AddCommand("particles.select", "Select a model's emitter (arg: \"id:emitter\"; \"\" clears): circled in game.", SelectCommand);
+        SXC::Ui::AddMarkers(MarkerActive, DrawMarker);
+    }
+
     static void DrawBody() {
         ImGui::TextWrapped("The models with particles near you; their emitters are circled over the world (the selected model's "
                            "numbered). Change only what you need: each setting you add is a row of ParticleOverrides, deleting it "
@@ -787,8 +744,6 @@ namespace SXC::ParticleView {
             return;
         }
 
-        g_at = player;
-        g_atValid = true;
 
         std::vector<Found> found;
 
@@ -866,10 +821,6 @@ namespace SXC::ParticleView {
             return;
         }
 
-        if (g_emitter >= 0 && g_emitter < static_cast<int>(EmitterCount(g_selected))) {
-            g_at = EmitterAt(g_selected, static_cast<uint32_t>(g_emitter));
-        }
-
         const std::string key = ModelKey(g_selected->m_shared->m_fileName);
         ImGui::SeparatorText("Selected");
         ImGui::TextWrapped("%s", g_selected->m_shared->m_fileName);
@@ -878,9 +829,6 @@ namespace SXC::ParticleView {
     }
 
     void DrawPanel(void*) {
-        g_atValid = false;
         DrawBody();
-        ImGui::Spacing();
-        DrawBindings();
     }
 }

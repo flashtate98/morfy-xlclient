@@ -5,4 +5,7 @@
 // ParticleOverrides (SXC/Particles/ParticleOverrides). Restore deletes an emitter's rows; disable keeps them unapplied.
 namespace SXC::ParticleView {
     void DrawPanel(void* user);
+
+    // SXC::Startup: the web page's readouts and commands (particles.*) and the in-game marker of its selection.
+    void Register();
 }

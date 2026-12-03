@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SXC tools: particles</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="particles.css">
+</head>
+<body>
+<header>
+  <h1>SXC tools</h1>
+  <nav><a href="index.html">Tables</a><a href="particles.html" class="current">Particles</a></nav>
+  <span id="player" class="muted"></span>
+  <span id="saveBar"></span>
+  <span id="link" class="status off">connecting…</span>
+</header>
+<p class="intro muted">Per property an emitter has a <b>base</b> (=), a <b>flat ×</b>, a <b>min</b> and a <b>max</b> - once from its role, once its own (its own wins) - and any number of <b>curve</b> lines, which multiply: applied = clamp(base × flat × curves, min, max). Edits apply in game at once; Save writes the tables.</p>
+<main class="particles">
+  <div class="col" id="left"></div>
+  <div class="col" id="middle"></div>
+  <div class="col" id="right"></div>
+  <div class="wide" id="result"></div>
+</main>
+<script src="sxc.js"></script>
+<script src="particles.js"></script>
+</body>
+</html>

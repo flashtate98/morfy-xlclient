@@ -100,6 +100,7 @@ namespace {
         SXC::Web::Readout fill;
     };
     std::vector<ReadoutEntry> s_readouts;
+    std::vector<ReadoutEntry> s_commands;
 
     // --- JSON -------------------------------------------------------------------------------------------------------------
 
@@ -420,16 +421,30 @@ namespace {
         });
 
         s.Get("/api/readout", [](const httplib::Request& req, httplib::Response& res) {
-            const std::string name = Param(req, "name");
-            OnMain(res, [name](Reply& r) {
+            const std::string name = Param(req, "name"), arg = Param(req, "arg");
+            OnMain(res, [name, arg](Reply& r) {
                 for (const ReadoutEntry& e : s_readouts) {
                     if (e.name == name) {
-                        r.body = e.fill();
+                        r.body = e.fill(arg);
                         return;
                     }
                 }
 
                 Error(r, 404, "no readout " + name);
+            });
+        });
+
+        s.Post("/api/command", [](const httplib::Request& req, httplib::Response& res) {
+            const std::string name = Param(req, "name"), arg = Param(req, "arg");
+            OnMain(res, [name, arg](Reply& r) {
+                for (const ReadoutEntry& e : s_commands) {
+                    if (e.name == name) {
+                        r.body = e.fill(arg);
+                        return;
+                    }
+                }
+
+                Error(r, 404, "no command " + name);
             });
         });
 
@@ -619,7 +634,7 @@ namespace {
         return "http://127.0.0.1:" + std::to_string(s_server ? s_port : Port().Get()) + "/?token=" + Token().Get();
     }
 
-    std::string PlayerReadout() {
+    std::string PlayerReadout(const std::string&) {
         const sxc_world_api* api = SXC::WorldApi::Api();
         sxc_world_snapshot s{};
         s.struct_size = sizeof(s);
@@ -684,6 +699,18 @@ namespace SXC::Web {
         }
 
         s_readouts.push_back(ReadoutEntry{ name, help ? help : "", fill });
+    }
+
+    void AddCommand(const char* name, const char* help, Command run) {
+        for (ReadoutEntry& e : s_commands) {
+            if (e.name == name) {
+                e.help = help ? help : "";
+                e.fill = run;
+                return;
+            }
+        }
+
+        s_commands.push_back(ReadoutEntry{ name, help ? help : "", run });
     }
 
     void Tick() {

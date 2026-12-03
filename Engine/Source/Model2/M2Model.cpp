@@ -5836,7 +5836,7 @@ void CM2Model::AnimateParticleST(float deltaTime, uint32_t index) {
 
     transform = s_emitterRotation * transform;
     // Not in the original: SXC. The particle editor's overrides, over what the tracks set above (kb: particle-editor).
-    SXC::ParticleOverrides::Apply(this, index, *particleData, emitter);
+    SXC::ParticleOverrides::Apply(this, index, *particleData, emitter, transform);
     emitter->Update(deltaTime, transform, *reinterpret_cast<const C3Vector*>(&this->m_scene->m_viewInv.d0), static_cast<const C44Matrix*>(this->m_frameOfReference));
 
     uint32_t modelCount = emitter->GetNumParticleModels();

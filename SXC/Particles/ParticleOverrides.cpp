@@ -9,6 +9,8 @@
 #include "Engine/Source/Model2/M2Model.h"
 #include "Engine/Source/Model2/M2Shared.h"
 #include "Engine/Source/Services/ParticleSystem2.h"
+#include "Engine/Source/Tempest/C44Matrix.h"
+#include "SXC/Conditions/Bindings.h"
 #include "SXC/Data/Data.h"
 #include "SXC/Settings/Settings.h"
 
@@ -61,8 +63,10 @@ namespace {
         s.Uint("Key").Group("Setting").Tooltip("For settings with lifetime keys (start, middle, end): which; 0 otherwise.");
         s.Vector("Value", 4).Group("Setting").Tooltip("The setting's value: a number in the first, a vector in the first three, a colour "
                                                       "with alpha in all four.");
-        s.Uint("Binding").Group("Setting").Default(0).Tooltip("Reserved: a binding (world-conditions) feeding the value from the world. "
-                                                              "0: the values.");
+        s.ForeignKey("Binding", "Bindings").Group("Setting").Value(0, "none")
+            .Tooltip("A binding (the Bindings table) deciding how much the row applies, by the world: 0 = the model's own value, "
+                     "1 = the row's, between blended. Gravity and the winds: the row's x the binding. Off: the emitter thinned "
+                     "out by it (1 = off). 0: always fully.");
         s.Flags("Flags").Group("Setting").Bit(kFlagDisabled, "disabled (kept, not applied)");
         s.Text("Comment").Tooltip("Free text for the editor; never read.");
         return s;
@@ -71,6 +75,7 @@ namespace {
     struct Override {
         uint32_t field;
         float value[4];
+        uint32_t binding;
     };
 
     // Per model, the overrides of each emitter (by index), not disabled.
@@ -107,7 +112,7 @@ namespace {
                 continue;
             }
 
-            Override o{ row.Uint(s_columns[ColumnField]), {} };
+            Override o{ row.Uint(s_columns[ColumnField]), {}, row.Uint(s_columns[ColumnBinding]) };
 
             for (uint32_t k = 0; k < 4; k++) {
                 o.value[k] = row.Float(s_columns[ColumnValue], k);
@@ -202,12 +207,22 @@ namespace {
         }
     }
 
-    void Set(CParticleEmitter2* e, const Override& v) {
+    // The model's own a, the row's b, the binding's weight t (1 exactly: b).
+    float Mix(float a, float b, float t) {
+        return t == 1.0f ? b : a + (b - a) * t;
+    }
+
+    // `t`: how much the row applies (its binding's value; 1 without one). Blended from the model's own value (the saved one;
+    // the emission rate's is this frame's, the model sets it every frame); gravity and the winds have no own value to
+    // blend from, they're scaled.
+    void Set(CParticleEmitter2* e, const Override& v, float t) {
+        const CParticleEmitter2::SxcOverride& o = e->m_sxcOverride;
+
         switch (v.field) {
-            case FieldOff: e->SetEmissionRate(0.0f); break;
+            case FieldOff: e->SetEmissionRate(Mix(e->m_params.m_emissionRate, 0.0f, t)); break;
             // Gravity in the world's axes: CParticleEmitter2::Update turns the direction into the particles' space.
             case FieldGravity:
-                e->m_params.m_gravity = v.value[0];
+                e->m_params.m_gravity = v.value[0] * t;
                 e->m_sxcOverride.worldGravity = true;
                 e->m_sxcOverride.worldGravityDir[0] = 0.0f;
                 e->m_sxcOverride.worldGravityDir[1] = 0.0f;
@@ -215,7 +230,7 @@ namespace {
                 break;
             case FieldGravityVector: {
                 const float length = std::sqrt(v.value[0] * v.value[0] + v.value[1] * v.value[1] + v.value[2] * v.value[2]);
-                e->m_params.m_gravity = length;
+                e->m_params.m_gravity = length * t;
                 e->m_sxcOverride.worldGravity = true;
 
                 for (int k = 0; k < 3; k++) {
@@ -226,18 +241,18 @@ namespace {
             }
             case FieldDynamicWind:
                 e->m_sxcOverride.wind = true;
-                e->m_sxcOverride.windScale = v.value[0];
+                e->m_sxcOverride.windScale = v.value[0] * t;
                 break;
-            case FieldEmissionRate: e->SetEmissionRate(v.value[0]); break;
-            case FieldEmissionRateVariation: e->m_params.m_emissionRateVariation = v.value[0]; break;
-            case FieldLife: e->m_params.m_life = v.value[0]; break;
-            case FieldLifeVariation: e->m_params.m_lifeVariation = v.value[0]; break;
-            case FieldSpeed: e->m_params.m_speed = v.value[0]; break;
-            case FieldSpeedVariation: e->m_params.m_variation = v.value[0]; break;
-            case FieldDrag: e->m_drag = v.value[0]; break;
+            case FieldEmissionRate: e->SetEmissionRate(Mix(e->m_params.m_emissionRate, v.value[0], t)); break;
+            case FieldEmissionRateVariation: e->m_params.m_emissionRateVariation = Mix(o.rateVariation, v.value[0], t); break;
+            case FieldLife: e->m_params.m_life = Mix(o.life, v.value[0], t); break;
+            case FieldLifeVariation: e->m_params.m_lifeVariation = Mix(o.lifeVariation, v.value[0], t); break;
+            case FieldSpeed: e->m_params.m_speed = Mix(o.speed, v.value[0], t); break;
+            case FieldSpeedVariation: e->m_params.m_variation = Mix(o.variation, v.value[0], t); break;
+            case FieldDrag: e->m_drag = Mix(o.drag, v.value[0], t); break;
             case FieldAirWind:
                 e->m_sxcOverride.airWind = true;
-                e->m_sxcOverride.airScale = v.value[0];
+                e->m_sxcOverride.airScale = v.value[0] * t;
                 e->m_sxcOverride.airDrag = v.value[1];
                 break;
             default: break;
@@ -303,7 +318,17 @@ namespace SXC::ParticleOverrides {
         return key;
     }
 
-    void Apply(const CM2Model* model, uint32_t index, const M2Particle& data, CParticleEmitter2* emitter) {
+    float Weight(uint32_t binding, float x, float y, float z) {
+        float value = 1.0f;
+
+        if (binding && !Bindings::Value(binding, x, y, z, value)) {
+            value = 1.0f;   // a missing row: as if unbound (the editor shows it missing)
+        }
+
+        return value;
+    }
+
+    void Apply(const CM2Model* model, uint32_t index, const M2Particle& data, CParticleEmitter2* emitter, const C44Matrix& transform) {
         if (!emitter || !model->m_shared) {
             return;
         }
@@ -324,9 +349,23 @@ namespace SXC::ParticleOverrides {
 
                 uint32_t mask = 0;
 
-                for (const Override& v : *list) {
-                    Set(emitter, v);
-                    mask |= 1u << v.field;
+                // "Off" last: it thins out whatever rate the other rows left. A row whose binding says 0 isn't applied
+                // at all (the model's own, as without the row).
+                for (int pass = 0; pass < 2; pass++) {
+                    for (const Override& v : *list) {
+                        if ((v.field == FieldOff) != (pass == 1)) {
+                            continue;
+                        }
+
+                        const float t = v.binding ? Weight(v.binding, transform.d0, transform.d1, transform.d2) : 1.0f;
+
+                        if (t == 0.0f) {
+                            continue;
+                        }
+
+                        Set(emitter, v, t);
+                        mask |= 1u << v.field;
+                    }
                 }
 
                 for (uint32_t f = 1; f < FieldCount; f++) {

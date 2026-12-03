@@ -1,0 +1,35 @@
+#pragma once
+
+#include <string>
+
+// The web tools (kb: web-tools): a small HTTP server in the client, so tool pages in a browser beside the game read
+// and change it live. Off by default (Settings > Web); on 127.0.0.1 only; every /api/ request carries the session's
+// token (the page's address has it; the overlay's Client -> Web panel shows and copies it).
+//
+// The server thread never touches the game: each request is queued and answered on the main thread in Tick, so no
+// game system needs a lock. Pages come from a folder (SXC\www beside the client, or the setting Web / Pages).
+//
+// The API (JSON; parameters in the query or a form body):
+//   GET  /api/info                          the client, the readouts
+//   GET  /api/tables                        every cdbc table: name, rows, generation, unsaved changes
+//   GET  /api/table?name=T                  its schema and rows
+//   POST /api/table/set?name=T&id=&field=&element=&value=
+//   POST /api/table/add?name=T  /remove?name=T&id=  /undo  /redo  /save  /reload
+//   GET  /api/readout?name=R                a registered readout's JSON
+//   GET  /api/events                        server-sent events: "tables" (every table's generation) on change
+namespace SXC::Web {
+    // Every frame (SXC::Startup's idle): starts and stops the server by the settings, answers queued requests,
+    // notices tables that changed.
+    void Tick();
+
+    // A readout for pages and Claude (kb: debug-http): `fill` returns a JSON value, called on the main thread.
+    using Readout = std::string (*)();
+    void AddReadout(const char* name, const char* help, Readout fill);
+
+    // JSON helpers for readouts.
+    std::string Quote(const std::string& text);
+    std::string Number(double value);
+
+    // The overlay's Client -> Web panel.
+    void DrawPanel(void*);
+}

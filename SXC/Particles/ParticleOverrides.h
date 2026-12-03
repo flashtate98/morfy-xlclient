@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 
+class C44Matrix;
 class CM2Model;
 class CParticleEmitter2;
 class M2Particle;
@@ -12,8 +13,10 @@ namespace SXC::Data {
 }
 
 // The particle editor's overrides (kb: particle-editor): the ParticleOverrides cdbc table, one row per changed setting of
-// one emitter of one model - model path, emitter index, field, key, four values, a binding (reserved), flags - and their
+// one emitter of one model - model path, emitter index, field, key, four values, a binding, flags - and their
 // application each frame. A model without rows is untouched; deleting a setting's rows restores the model's own value.
+// A row with a binding (SXC/Conditions/Bindings) applies by the binding's value: 0 the model's own, 1 the row's setting
+// (gravity and the winds: the row's x the value; "Off": the rate thinned by it).
 namespace SXC::ParticleOverrides {
     // The settings an override can change. The ids are stored in the table: never renumber, only append.
     enum Field : uint32_t {
@@ -58,6 +61,10 @@ namespace SXC::ParticleOverrides {
     std::string ModelKey(const char* fileName);
 
     // CM2Model::AnimateParticleST, after the tracks set the emitter's values and before Update: this frame's overrides
-    // on emitter `index`, and the model's own values back for the settings that lost theirs.
-    void Apply(const CM2Model* model, uint32_t index, const M2Particle& data, CParticleEmitter2* emitter);
+    // on emitter `index`, and the model's own values back for the settings that lost theirs. `transform`: the emitter's
+    // in the world (where its bindings read the wind).
+    void Apply(const CM2Model* model, uint32_t index, const M2Particle& data, CParticleEmitter2* emitter, const C44Matrix& transform);
+
+    // How much a row with this binding applies at a spot (1 without one or when its row is missing).
+    float Weight(uint32_t binding, float x, float y, float z);
 }

@@ -13,6 +13,7 @@
 #include "SXC/Models/Geosets.h"  // the Geosets panel
 #include "SXC/Physics/PhysicsView.h"  // the Physics panel
 #include "SXC/Particles/ParticleView.h"  // the Particles panel (the particle editor)
+#include "SXC/Web/Web.h"                // the Web panel (the web tools' server)
 #include "SXC/Profiler/Profiler.h"
 #include "SXC/Ui/RayTool.h"
 #include "SXC/Ui/SpawnTool.h"
@@ -184,6 +185,7 @@ namespace {
         SXC::Ui::AddPanel(client, "Profiler", SXC::Profiler::DrawPanel);
         SXC::Ui::AddPanel(client, "Ray", SXC::RayTool::DrawPanel);
         SXC::Ui::AddPanel(client, "Spawn", SXC::SpawnTool::DrawPanel);
+        SXC::Ui::AddPanel(client, "Web", SXC::Web::DrawPanel);
         SXC::Ui::AddQuick(client, "Frame rate", DrawClientQuick);
         const int water = SXC::Ui::AddModule("Water", "Our water (kb: water-shader): the look's live values and debug views.");
         SXC::Ui::AddPanel(water, "Look", SXC::Water::DrawPanel);

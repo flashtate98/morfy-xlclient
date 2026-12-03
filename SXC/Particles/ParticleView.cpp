@@ -13,6 +13,7 @@
 #include "Engine/Source/Retail/SourceContext.h"
 #endif
 #include "SXC/Api/sxc_world.h"
+#include "SXC/Conditions/Bindings.h"
 #include "SXC/Data/Data.h"
 #include "SXC/Particles/ParticleOverrides.h"
 #include "SXC/ThirdParty/imgui/imgui.h"
@@ -41,6 +42,9 @@ namespace {
     const CM2Model* g_selected = nullptr;
     int g_emitter = -1;
     std::string g_status;
+    std::string g_bindingStatus;
+    C3Vector g_at;          // where the bindings' live values are read: the selected emitter, else the player
+    bool g_atValid = false;
 
     struct Found {
         CM2Model* model;
@@ -246,6 +250,282 @@ namespace {
         }
     }
 
+    // --- bindings -------------------------------------------------------------------------------------------------------
+
+    // "x0.85 (sky light 0.23)": a binding's live value at g_at, or why there's none.
+    std::string BindingNow(uint32_t id) {
+        float value = 0.0f, input = 0.0f;
+
+        if (!g_atValid) {
+            return "not in the world";
+        }
+
+        if (!SXC::Bindings::Value(id, g_at.x, g_at.y, g_at.z, value, &input)) {
+            return "missing";
+        }
+
+        SXC::Data::Table* bindings = SXC::Bindings::Table();
+        const SXC::Data::Row row = bindings ? bindings->Find(id) : SXC::Data::Row();
+        const SXC::Bindings::InputInfo* info = row ? SXC::Bindings::InputOf(row.Uint("Input")) : nullptr;
+        char text[96];
+        std::snprintf(text, sizeof(text), "x%.2f (%s %.2f)", value, info ? info->name : "?", input);
+        return text;
+    }
+
+    // A setting row's binding: a combo of the Bindings table's rows, and its value now.
+    void DrawBindingPicker(SXC::Data::Row& row) {
+        SXC::Data::Table* bindings = SXC::Bindings::Table();
+        const int column = IndexOf(ColumnBinding);
+        const uint32_t bound = row.Uint(column);
+
+        if (!bindings) {
+            return;
+        }
+
+        std::string label = bound ? SXC::Bindings::NameOf(bound) : "always";
+
+        if (bound && label.empty()) {
+            label = "#" + std::to_string(bound) + " (missing)";
+        }
+
+        ImGui::SetNextItemWidth(130.0f);
+
+        if (ImGui::BeginCombo("##binding", label.c_str())) {
+            if (ImGui::Selectable("always", bound == 0)) {
+                row.SetUint(column, 0, 0);
+            }
+
+            for (uint32_t i = 0; i < bindings->RowCount(); i++) {
+                const SXC::Data::Row b = bindings->At(i);
+                const std::string name = SXC::Bindings::NameOf(b.Id());
+                ImGui::PushID(static_cast<int>(b.Id()));
+
+                if (ImGui::Selectable(name.c_str(), bound == b.Id())) {
+                    row.SetUint(column, 0, b.Id());
+                }
+
+                SXC::Ui::ItemTooltip("%s", BindingNow(b.Id()).c_str());
+                ImGui::PopID();
+            }
+
+            ImGui::EndCombo();
+        }
+
+        SXC::Ui::ItemTooltip("How much this setting applies, by the world (a binding, below under Bindings): 0 = the model's own, "
+                             "1 = this row's, blended between. Gravity and the winds: this row's x the binding. Off: the emitter "
+                             "thinned out by it (1 = off) - torches lit at night are Off bound to a \"day\" binding. always: no "
+                             "binding.");
+
+        if (bound) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", BindingNow(bound).c_str());
+        }
+    }
+
+    struct Preset {
+        const char* name;
+        uint32_t input;
+        float from, to;
+        uint32_t curve;
+        float fade;
+        const char* tooltip;
+    };
+
+    constexpr Preset kPresets[] = {
+        { "day", SXC::Bindings::InputSkyLight, 0.25f, 0.4f, SXC::Bindings::CurveSmooth, 0.0f,
+          "Sky light 0.25 -> 0.4: 0 at night, 1 by day (smooth). Off bound to it: lit at night only. Tune From / To by the live "
+          "sky light." },
+        { "night", SXC::Bindings::InputSkyLight, 0.4f, 0.25f, SXC::Bindings::CurveSmooth, 0.0f,
+          "Sky light 0.4 -> 0.25: 0 by day, 1 at night." },
+        { "night (clock)", SXC::Bindings::InputTimeOfDay, 20.0f, 6.0f, SXC::Bindings::CurveWindow, 1.0f,
+          "1 from 20:00 to 6:00 on the sky's clock, an hour's fade at each end - the same everywhere, dark zones or not." },
+        { "wind", SXC::Bindings::InputWind, 0.0f, 1.0f, SXC::Bindings::CurveLinear, 0.0f, "The wind's strength, 0 calm -> 1 strong." },
+        { "strong wind", SXC::Bindings::InputWind, 0.5f, 1.0f, SXC::Bindings::CurveSmooth, 0.0f, "0 below half strength, 1 at full." },
+        { "rain", SXC::Bindings::InputRain, 0.0f, 1.0f, SXC::Bindings::CurveLinear, 0.0f, "The rain's intensity." },
+    };
+
+    void AddBinding(SXC::Data::Table& table, const Preset* preset) {
+        const SXC::Data::Schema& schema = table.GetSchema();
+        SXC::Data::Row row = table.Add();
+        const std::string name = preset ? preset->name : "binding " + std::to_string(row.Id());
+        row.SetString(schema.IndexOf("Name"), 0, name.c_str());
+
+        if (preset) {
+            row.SetUint(schema.IndexOf("Input"), 0, preset->input);
+            row.SetFloat(schema.IndexOf("From"), 0, preset->from);
+            row.SetFloat(schema.IndexOf("To"), 0, preset->to);
+            row.SetUint(schema.IndexOf("Curve"), 0, preset->curve);
+            row.SetFloat(schema.IndexOf("Fade"), 0, preset->fade);
+        }
+    }
+
+    void DrawBindings() {
+        SXC::Data::Table* table = SXC::Bindings::Table();
+
+        if (!table || !ImGui::CollapsingHeader("Bindings (values from the world)")) {
+            return;
+        }
+
+        ImGui::TextWrapped("A binding reads the world (wind, time of day, sky light, weather) and gives a value: From..To of the "
+                           "input through the curve onto Low..High. Setting rows pick one; one binding drives any number of "
+                           "rows. Live values at %s.", g_atValid ? (g_emitter >= 0 ? "the selected emitter" : "you") : "-");
+        ImGui::TextDisabled("Bindings: %u rows%s", table->RowCount(), table->HasChanges() ? ", unsaved changes" : "");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!table->HasChanges());
+
+        if (ImGui::SmallButton("Save##bindings")) {
+            std::string error;
+            g_bindingStatus = table->Save(&error) ? "saved" : "not saved: " + error;
+        }
+
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!table->CanUndo());
+
+        if (ImGui::SmallButton("Undo##bindings")) {
+            table->Undo();
+        }
+
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!table->CanRedo());
+
+        if (ImGui::SmallButton("Redo##bindings")) {
+            table->Redo();
+        }
+
+        ImGui::EndDisabled();
+
+        if (!g_bindingStatus.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", g_bindingStatus.c_str());
+        }
+
+        const SXC::Data::Schema& schema = table->GetSchema();
+        const int nameColumn = schema.IndexOf("Name"), inputColumn = schema.IndexOf("Input"), fromColumn = schema.IndexOf("From"),
+                  toColumn = schema.IndexOf("To"), curveColumn = schema.IndexOf("Curve"), fadeColumn = schema.IndexOf("Fade"),
+                  lowColumn = schema.IndexOf("Low"), highColumn = schema.IndexOf("High");
+        int remove = -1;
+
+        if (table->RowCount() &&
+            ImGui::BeginTable("bindings", 10, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit)) {
+            for (const char* h : { "name", "input", "from", "to", "curve", "fade", "low", "high", "now", "" }) {
+                ImGui::TableSetupColumn(h);
+            }
+
+            ImGui::TableHeadersRow();
+            uint32_t inputCount = 0;
+            const SXC::Bindings::InputInfo* inputs = SXC::Bindings::InputList(inputCount);
+
+            for (uint32_t i = 0; i < table->RowCount(); i++) {
+                SXC::Data::Row row = table->At(i);
+                const SXC::Bindings::InputInfo* input = SXC::Bindings::InputOf(row.Uint(inputColumn));
+                const float lo = input ? input->minimum : 0.0f, hi = input ? input->maximum : 1.0f, speed = (hi - lo) / 400.0f;
+                ImGui::PushID(static_cast<int>(row.Id()));
+                ImGui::TableNextRow();
+
+                ImGui::TableNextColumn();
+                char name[64];
+                std::snprintf(name, sizeof(name), "%s", row.String(nameColumn).c_str());
+                ImGui::SetNextItemWidth(110.0f);
+
+                if (ImGui::InputText("##name", name, sizeof(name))) {
+                    row.SetString(nameColumn, 0, name);
+                }
+
+                ImGui::TableNextColumn();
+                ImGui::SetNextItemWidth(100.0f);
+
+                if (ImGui::BeginCombo("##input", input ? input->name : "?")) {
+                    for (uint32_t k = 0; k < inputCount; k++) {
+                        if (ImGui::Selectable(inputs[k].name, input == &inputs[k])) {
+                            row.SetUint(inputColumn, 0, inputs[k].id);
+                        }
+
+                        SXC::Ui::ItemTooltip("%s", inputs[k].tooltip);
+                    }
+
+                    ImGui::EndCombo();
+                }
+
+                if (input) {
+                    SXC::Ui::ItemTooltip("%s", input->tooltip);
+                }
+
+                const auto drag = [&row](const char* id, int column, float speedOf, float minimum, float maximum, const char* tip) {
+                    ImGui::TableNextColumn();
+                    float v = row.Float(column);
+                    ImGui::SetNextItemWidth(60.0f);
+
+                    if (ImGui::DragFloat(id, &v, speedOf, minimum, maximum, "%.2f")) {
+                        row.SetFloat(column, 0, v);
+                    }
+
+                    SXC::Ui::ItemTooltip("%s", tip);
+                };
+
+                drag("##from", fromColumn, speed, lo, hi, "The input where the curve starts (0). Above To: backwards.");
+                drag("##to", toColumn, speed, lo, hi, "The input where the curve ends (1).");
+
+                ImGui::TableNextColumn();
+                const uint32_t curve = row.Uint(curveColumn);
+                ImGui::SetNextItemWidth(80.0f);
+
+                if (ImGui::BeginCombo("##curve", SXC::Bindings::CurveName(curve))) {
+                    for (uint32_t c = SXC::Bindings::CurveLinear; c <= SXC::Bindings::CurveWindow; c++) {
+                        if (ImGui::Selectable(SXC::Bindings::CurveName(c), curve == c)) {
+                            row.SetUint(curveColumn, 0, c);
+                        }
+                    }
+
+                    ImGui::EndCombo();
+                }
+
+                SXC::Ui::ItemTooltip("linear / smooth: From -> 0, To -> 1. step: 0 or 1, switching halfway. window: 1 inside From..To, "
+                                     "0 outside, eased over Fade (the time of day wraps past midnight).");
+
+                ImGui::BeginDisabled(curve != SXC::Bindings::CurveWindow);
+                drag("##fade", fadeColumn, speed, 0.0f, hi - lo, "window: how far inside the window it takes to reach 1.");
+                ImGui::EndDisabled();
+                drag("##low", lowColumn, 0.01f, -10.0f, 10.0f, "The value at 0 (for a setting row: 0 = the model's own).");
+                drag("##high", highColumn, 0.01f, -10.0f, 10.0f, "The value at 1 (for a setting row: 1 = the row's setting).");
+
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(BindingNow(row.Id()).c_str());
+                ImGui::TableNextColumn();
+
+                if (ImGui::SmallButton("x")) {
+                    remove = static_cast<int>(i);
+                }
+
+                SXC::Ui::ItemTooltip("Delete the binding (rows using it then apply fully, shown as missing).");
+                ImGui::PopID();
+            }
+
+            ImGui::EndTable();
+        }
+
+        if (remove >= 0) {
+            table->Remove(static_cast<uint32_t>(remove));
+        }
+
+        if (ImGui::Button("New binding")) {
+            AddBinding(*table, nullptr);
+        }
+
+        for (const Preset& p : kPresets) {
+            ImGui::SameLine();
+            char label[48];
+            std::snprintf(label, sizeof(label), "+ %s", p.name);
+
+            if (ImGui::SmallButton(label)) {
+                AddBinding(*table, &p);
+            }
+
+            SXC::Ui::ItemTooltip("%s", p.tooltip);
+        }
+    }
+
     // --- the panel's parts ----------------------------------------------------------------------------------------------
 
     void DrawTableState(SXC::Data::Table& table) {
@@ -416,6 +696,9 @@ namespace {
                         }
                     }
                 }
+
+                ImGui::SameLine(info->values == 0 ? 190.0f : (info->values == 1 ? 360.0f : 460.0f));
+                DrawBindingPicker(row);
             }
 
             ImGui::SameLine();
@@ -477,7 +760,7 @@ namespace {
 }
 
 namespace SXC::ParticleView {
-    void DrawPanel(void*) {
+    static void DrawBody() {
         ImGui::TextWrapped("The models with particles near you; their emitters are circled over the world (the selected model's "
                            "numbered). Change only what you need: each setting you add is a row of ParticleOverrides, deleting it "
                            "restores the model's own.");
@@ -503,6 +786,9 @@ namespace SXC::ParticleView {
             ImGui::TextDisabled("Not in the world.");
             return;
         }
+
+        g_at = player;
+        g_atValid = true;
 
         std::vector<Found> found;
 
@@ -580,10 +866,21 @@ namespace SXC::ParticleView {
             return;
         }
 
+        if (g_emitter >= 0 && g_emitter < static_cast<int>(EmitterCount(g_selected))) {
+            g_at = EmitterAt(g_selected, static_cast<uint32_t>(g_emitter));
+        }
+
         const std::string key = ModelKey(g_selected->m_shared->m_fileName);
         ImGui::SeparatorText("Selected");
         ImGui::TextWrapped("%s", g_selected->m_shared->m_fileName);
         DrawEmitterList(*table, g_selected, key);
         DrawSettings(*table, g_selected, key);
+    }
+
+    void DrawPanel(void*) {
+        g_atValid = false;
+        DrawBody();
+        ImGui::Spacing();
+        DrawBindings();
     }
 }

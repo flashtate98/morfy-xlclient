@@ -54,7 +54,7 @@ namespace {
         { InputGroundMoisture, "Ground moisture", 0.0f, 1.0f, false, true, "0 bone dry .. 1 soaked (the grid around you; the "
                                                                            "zone's beyond it).", "", kGround, false },
         { InputHumidity, "Humidity", 0.0f, 1.0f, false, true, "The air's humidity, 0..1 (the place's climate).", "", kWorld, false },
-        { InputFogginess, "Fogginess", 0.0f, 1.0f, false, true, "How foggy the place is by nature, 0..1 (the place's climate).", "", kWorld, false },
+        { InputFogginess, "Fogginess", 0.0f, 1.0f, false, true, "How foggy the place's climate is, 0..1: its setting, blended across borders - not the fog there now.", "", kWorld, false },
         { InputSnowDepth, "Snow depth", 0.0f, 1.0f, false, true, "Yards of snow lying there, fallen and painted.", "yd", kGround, false },
         { InputSeason, "Season", 0.0f, 12.0f, true, true, "Months since 1 January on the place's clock (0 = 1 Jan, 6 = 1 Jul), "
                                                           "shifted where the place's seasons are. Wraps like the time of day.", "months", kTime, false },

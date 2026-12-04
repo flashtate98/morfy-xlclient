@@ -352,6 +352,13 @@ class CParticleEmitter2 {
         bool airWind = false;
         float airScale = 1.0f, airDrag = 0.0f;
         float air[3] = { 0.0f, 0.0f, 0.0f };
+        // The editor's current: the river's flow while the emitter is in the water or at its surface (`flow`, world axes,
+        // set by the overrides; `water` the same in the particles' space, set each Update), added to the air's velocity
+        // as the drag's target. `currentDrag` per second, 0: the emitter's own drag (1 if it has none).
+        bool current = false;
+        float currentScale = 1.0f, currentDrag = 0.0f;
+        float flow[3] = { 0.0f, 0.0f, 0.0f };
+        float water[3] = { 0.0f, 0.0f, 0.0f };
     };
     SxcOverride m_sxcOverride;
     CTexture* m_texture3 = nullptr;   // SXC: a retail multi-texture emitter's third texture (m_texture2 its second)

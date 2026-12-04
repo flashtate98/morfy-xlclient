@@ -659,14 +659,23 @@ int32_t CParticleEmitter2::MoveParticle(CParticle2& particle, float deltaTime) {
     particle.m_velocity.z = particle.m_velocity.z - this->m_params.m_gravity * deltaTime;
     }
 
-    // Not in the original: SXC. The particle editor's air wind: the drag pulls towards the air's velocity, not towards rest.
-    if (this->m_sxcOverride.airWind) {
-        const float rate = this->m_sxcOverride.airDrag > 0.0f ? this->m_sxcOverride.airDrag : (this->m_drag > 0.0f ? this->m_drag : 1.0f);
+    // Not in the original: SXC. The particle editor's air wind and current: the drag pulls towards the air's (plus the
+    // water's) velocity, not towards rest.
+    const CParticleEmitter2::SxcOverride& sxc = this->m_sxcOverride;
+
+    if (sxc.airWind || sxc.current) {
+        const float own = this->m_drag > 0.0f ? this->m_drag : 1.0f;
+        const float rate = sxc.airWind ? (sxc.airDrag > 0.0f ? sxc.airDrag : own) : (sxc.currentDrag > 0.0f ? sxc.currentDrag : own);
         const float drag = std::min(1.0f, deltaTime * rate);
-        const float* air = this->m_sxcOverride.air;
-        particle.m_velocity.x = particle.m_velocity.x + (air[0] - particle.m_velocity.x) * drag;
-        particle.m_velocity.y = particle.m_velocity.y + (air[1] - particle.m_velocity.y) * drag;
-        particle.m_velocity.z = particle.m_velocity.z + (air[2] - particle.m_velocity.z) * drag;
+        float target[3] = { 0.0f, 0.0f, 0.0f };
+
+        for (int k = 0; k < 3; k++) {
+            target[k] = (sxc.airWind ? sxc.air[k] : 0.0f) + (sxc.current ? sxc.water[k] : 0.0f);
+        }
+
+        particle.m_velocity.x = particle.m_velocity.x + (target[0] - particle.m_velocity.x) * drag;
+        particle.m_velocity.y = particle.m_velocity.y + (target[1] - particle.m_velocity.y) * drag;
+        particle.m_velocity.z = particle.m_velocity.z + (target[2] - particle.m_velocity.z) * drag;
     } else if (0.0f != this->m_drag) {
         float drag = deltaTime * this->m_drag;
 
@@ -2697,6 +2706,14 @@ void CParticleEmitter2::Update(float deltaTime, const C44Matrix& transform, cons
         this->m_windVectorY = wind.y;
         this->m_windVectorZ = wind.z;
         this->m_windTime = 3.4e38f;   // all its life (the static wind's windTime limits it)
+    }
+
+    // The editor's current: the river's flow (world axes, from the overrides) in the particles' space.
+    if (this->m_sxcOverride.current) {
+        const C3Vector water = toParticles(C3Vector(this->m_sxcOverride.flow[0], this->m_sxcOverride.flow[1], this->m_sxcOverride.flow[2]));
+        this->m_sxcOverride.water[0] = water.x;
+        this->m_sxcOverride.water[1] = water.y;
+        this->m_sxcOverride.water[2] = water.z;
     }
 
     for (uint32_t i = 0; i < this->m_childEmitterCount; i++) {

@@ -5,8 +5,12 @@
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+#include "Engine/Source/Tempest/C3Vector.h"
+#include "SXC/Api/sxc_conditions.h"
+#include "SXC/Conditions/Place.h"
 #include "SXC/Data/Data.h"
 #include "SXC/Grass/Grass.h"
+#include "SXC/Water/Flow.h"
 #include "WoW/Source/WorldClient/DayNight__DNInfo.h"
 #include "WoW/Source/WorldClient/MapWeather.h"
 #include "WoW/Source/WorldClient/World.h"
@@ -15,22 +19,54 @@ namespace {
     using namespace SXC::Curves;
 
     constexpr float kWeatherKnee = 0.25f;   // the engine's dead zone (SXC/World)
+    constexpr float kFlowAbove = 1.0f;      // yd above the surface the flow still counts (a splash, foam)
+
+    constexpr const char* kWorld = "World";
+    constexpr const char* kWeatherGroup = "Weather";
+    constexpr const char* kGround = "Ground";
+    constexpr const char* kWater = "Water";
+    constexpr const char* kTime = "Time";
 
     constexpr InputInfo kInputs[] = {
         { InputWind, "Wind", 0.0f, 2.0f, false, true, "The wind's strength where the thing is: 0 calm, 1 a strong wind, more in "
                                                       "storms (our wind, sheltered under roofs and in lees). 0 where the mod sends "
-                                                      "no wind." },
-        { InputGust, "Gust", 0.0f, 1.0f, false, true, "The gust passing where the thing is, 0..1." },
+                                                      "no wind.", "", kWeatherGroup, false },
+        { InputGust, "Gust", 0.0f, 1.0f, false, true, "The gust passing where the thing is, 0..1.", "", kWeatherGroup, false },
         { InputTimeOfDay, "Time of day", 0.0f, 24.0f, true, false, "Hours, 0..24, on the sky's clock - the time the sky shows here "
                                                                    "(pinned or shifted per place). Wraps: after the last key the "
-                                                                   "curve runs on to the first." },
+                                                                   "curve runs on to the first.", "h", kTime, false },
         { InputSkyLight, "Sky light", 0.0f, 1.0f, false, false, "How bright the world light is, 0..1 (the light bands' diffuse and "
                                                                 "ambient): follows the zone's light, so a dark zone counts as night "
-                                                                "by day too." },
-        { InputWeather, "Weather", 0.0f, 1.0f, false, false, "Any weather's intensity, 0..1 (0 below the engine's dead zone)." },
-        { InputRain, "Rain", 0.0f, 1.0f, false, false, "The weather's intensity while it rains, 0 otherwise." },
-        { InputSnow, "Snow", 0.0f, 1.0f, false, false, "The weather's intensity while it snows, 0 otherwise." },
-        { InputSand, "Sand", 0.0f, 1.0f, false, false, "The weather's intensity in a sandstorm, 0 otherwise." },
+                                                                "by day too.", "", kTime, false },
+        { InputWeather, "Weather", 0.0f, 1.0f, false, true, "Any weather's intensity where it falls, 0..1 (0 below the engine's dead "
+                                                            "zone): x open sky, so none indoors or under a roof.", "", kWeatherGroup, false },
+        { InputRain, "Rain", 0.0f, 1.0f, false, true, "The rain where it falls, 0..1 (x open sky), 0 in other weather.", "", kWeatherGroup, false },
+        { InputSnow, "Snow", 0.0f, 1.0f, false, true, "The snowfall where it falls, 0..1 (x open sky), 0 in other weather.", "", kWeatherGroup, false },
+        { InputSand, "Sand", 0.0f, 1.0f, false, true, "The sandstorm where it blows, 0..1 (x open sky), 0 in other weather.", "", kWeatherGroup, false },
+        { InputOpenSky, "Open sky", 0.0f, 1.0f, false, true, "0 roofed over (inside a WMO interior, under a roof) .. 1 open sky. "
+                                                             "Interiors from the client, roofs from the mod's shelter ray (1 "
+                                                             "without the mod).", "", kWorld, false },
+        { InputAirTemperature, "Air temperature", -20.0f, 40.0f, false, true, "degC, the place's climate through the day and year "
+                                                                              "(15 without the mod).", "degC", kWorld, false },
+        { InputGroundTemperature, "Ground temperature", -20.0f, 80.0f, false, true, "degC at the ground: the air, warmed near lava, "
+                                                                                    "hot ground and heat emitters (on the grid "
+                                                                                    "around you; the air beyond it).", "degC", kGround, false },
+        { InputGroundMoisture, "Ground moisture", 0.0f, 1.0f, false, true, "0 bone dry .. 1 soaked (the grid around you; the "
+                                                                           "zone's beyond it).", "", kGround, false },
+        { InputHumidity, "Humidity", 0.0f, 1.0f, false, true, "The air's humidity, 0..1 (the place's climate).", "", kWorld, false },
+        { InputFogginess, "Fogginess", 0.0f, 1.0f, false, true, "How foggy the place is by nature, 0..1 (the place's climate).", "", kWorld, false },
+        { InputSnowDepth, "Snow depth", 0.0f, 1.0f, false, true, "Yards of snow lying there, fallen and painted.", "yd", kGround, false },
+        { InputSeason, "Season", 0.0f, 12.0f, true, true, "Months since 1 January on the place's clock (0 = 1 Jan, 6 = 1 Jul), "
+                                                          "shifted where the place's seasons are. Wraps like the time of day.", "months", kTime, false },
+        { InputDaylight, "Daylight", 0.0f, 1.0f, false, false, "The sun: 0 at night .. 1 by day (the sky light without the "
+                                                               "mod).", "", kTime, false },
+        { InputBurn, "Burn mark", 0.0f, 1.0f, false, true, "How burnt the ground is, 0..1.", "", kGround, false },
+        { InputFrost, "Frost mark", 0.0f, 1.0f, false, true, "How frozen the ground is, 0..1.", "", kGround, false },
+        { InputLiquidDepth, "Liquid depth", 0.0f, 10.0f, false, true, "Yards below the surface of a liquid the curve's filter "
+                                                                      "lets through, 0 above it or out of it. The thing's own "
+                                                                      "liquid: in a WMO interior only that interior's water.", "yd", kWater, true },
+        { InputFlowSpeed, "Flow speed", 0.0f, 5.0f, false, true, "The river's flow, yd/s, in the water or just above its surface "
+                                                                 "(authored rivers only).", "yd/s", kWater, false },
     };
 
     struct Key {
@@ -40,12 +76,16 @@ namespace {
 
     struct Curve {
         uint32_t input = 0;
+        uint32_t liquid = LiquidAllWater;
         std::vector<Key> keys;   // sorted by `at`
     };
 
     SXC::Data::Table* s_curves;
     SXC::Data::Table* s_keys;
-    int s_name, s_input, s_keyCurve, s_keyAt, s_keyFactor, s_keyEase;
+    int s_name, s_input, s_liquid, s_keyCurve, s_keyAt, s_keyFactor, s_keyEase;
+
+    sxc_condition_fn s_provider = nullptr;
+    void* s_providerUser = nullptr;
 
     std::mutex s_mutex;
     uint32_t s_curveGeneration = ~0u, s_keyGeneration = ~0u;
@@ -64,6 +104,11 @@ namespace {
         }
 
         s.Text("Comment").Tooltip("Free text for the editor; never read.");
+        // Appended 2026-12-05.
+        s.Enum("Liquid").Default(LiquidAllWater)
+            .Value(LiquidAllWater, "all water").Value(LiquidAny, "any").Value(LiquidFresh, "fresh water")
+            .Value(LiquidSalt, "salt water").Value(LiquidMagma, "magma").Value(LiquidSlime, "slime")
+            .Tooltip("For the liquid inputs: which liquids count (LiquidType's Type). All water: fresh, salt and slime.");
         return s;
     }
 
@@ -92,7 +137,9 @@ namespace {
 
         for (uint32_t i = 0; i < s_curves->RowCount(); i++) {
             const SXC::Data::Row row = s_curves->At(i);
-            s_cache[row.Id()].input = row.Uint(s_input);
+            Curve& c = s_cache[row.Id()];
+            c.input = row.Uint(s_input);
+            c.liquid = row.Uint(s_liquid);
         }
 
         for (uint32_t i = 0; i < s_keys->RowCount(); i++) {
@@ -169,6 +216,52 @@ namespace {
 
         return 1.0f;
     }
+
+    const SXC::Conditions::Place& PlaceAt(const Spot& spot) {
+        return SXC::Conditions::PlaceOf(spot.model, C3Vector(spot.x, spot.y, spot.z));
+    }
+
+    // The provider's answer, or `fallback`.
+    float Ask(uint32_t what, const Spot& spot, bool interior, float fallback) {
+        if (!s_provider) {
+            return fallback;
+        }
+
+        sxc_condition_query q = {};
+        q.struct_size = sizeof(q);
+        q.input = what;
+        q.position = wxl_vec3{ spot.x, spot.y, spot.z };
+        q.flags = interior ? SXC_CONDITION_FLAG_INTERIOR : 0u;
+        float out = fallback;
+        return s_provider(s_providerUser, &q, &out) && std::isfinite(out) ? out : fallback;
+    }
+
+    float OpenSky(const Spot& spot) {
+        const SXC::Conditions::Place& place = PlaceAt(spot);
+        return place.interior ? 0.0f : std::min(std::max(Ask(SXC_CONDITION_OPEN_SKY, spot, false, 1.0f), 0.0f), 1.0f);
+    }
+
+    bool LiquidPasses(int32_t category, uint32_t filter) {
+        switch (filter) {
+            case LiquidAny: return category >= 0;
+            case LiquidFresh: return category == 0;
+            case LiquidSalt: return category == 1;
+            case LiquidMagma: return category == 2;
+            case LiquidSlime: return category == 3;
+            default: return category == 0 || category == 1 || category == 3;   // all water
+        }
+    }
+
+    float SkyLight() {
+        return 0.5f * (Luminance(DayNight::g_dnInfo.m_bands.m_diffuse) + Luminance(DayNight::g_dnInfo.m_bands.m_ambient));
+    }
+
+    void WXL_CALL ApiSetProvider(sxc_condition_fn fn, void* user) {
+        s_provider = fn;
+        s_providerUser = fn ? user : nullptr;
+    }
+
+    const sxc_conditions_api s_api = { sizeof(sxc_conditions_api), ApiSetProvider };
 }
 
 namespace SXC::Curves {
@@ -196,6 +289,7 @@ namespace SXC::Curves {
         s_keys = Data::Register(KeySchema());
         s_name = s_curves->GetSchema().IndexOf("Name");
         s_input = s_curves->GetSchema().IndexOf("Input");
+        s_liquid = s_curves->GetSchema().IndexOf("Liquid");
         s_keyCurve = s_keys->GetSchema().IndexOf("Curve");
         s_keyAt = s_keys->GetSchema().IndexOf("At");
         s_keyFactor = s_keys->GetSchema().IndexOf("Factor");
@@ -210,15 +304,13 @@ namespace SXC::Curves {
         return s_keys;
     }
 
-    float Read(uint32_t input, float x, float y, float z) {
-        (void)z;
-
+    float Read(uint32_t input, const Spot& spot, uint32_t liquid) {
         switch (input) {
             case InputWind:
             case InputGust: {
                 float wx = 0.0f, wy = 0.0f, gust = 0.0f;
 
-                if (!SXC::Grass::WindAt(x, y, wx, wy, gust)) {
+                if (!SXC::Grass::WindAt(spot.x, spot.y, wx, wy, gust)) {
                     return 0.0f;
                 }
 
@@ -227,7 +319,7 @@ namespace SXC::Curves {
             case InputTimeOfDay:
                 return DayNight::g_dnInfo.m_dayProgression * 24.0f;
             case InputSkyLight:
-                return 0.5f * (Luminance(DayNight::g_dnInfo.m_bands.m_diffuse) + Luminance(DayNight::g_dnInfo.m_bands.m_ambient));
+                return SkyLight();
             case InputWeather:
             case InputRain:
             case InputSnow:
@@ -244,14 +336,54 @@ namespace SXC::Curves {
                     return 0.0f;
                 }
 
-                return std::min((weather->m_intensity - kWeatherKnee) / (1.0f - kWeatherKnee), 1.0f);
+                // Where it falls: none indoors or under a roof.
+                return std::min((weather->m_intensity - kWeatherKnee) / (1.0f - kWeatherKnee), 1.0f) * OpenSky(spot);
+            }
+            case InputOpenSky:
+                return OpenSky(spot);
+            case InputAirTemperature:
+                return Ask(SXC_CONDITION_AIR_TEMPERATURE, spot, PlaceAt(spot).interior, 15.0f);
+            case InputGroundTemperature: {
+                const bool interior = PlaceAt(spot).interior;
+                const float air = Ask(SXC_CONDITION_AIR_TEMPERATURE, spot, interior, 15.0f);
+                return Ask(SXC_CONDITION_GROUND_TEMPERATURE, spot, interior, air);
+            }
+            case InputGroundMoisture:
+                return Ask(SXC_CONDITION_GROUND_MOISTURE, spot, PlaceAt(spot).interior, 0.0f);
+            case InputHumidity:
+                return Ask(SXC_CONDITION_HUMIDITY, spot, PlaceAt(spot).interior, 0.5f);
+            case InputFogginess:
+                return Ask(SXC_CONDITION_FOGGINESS, spot, PlaceAt(spot).interior, 0.0f);
+            case InputSnowDepth:
+                return Ask(SXC_CONDITION_SNOW_DEPTH, spot, PlaceAt(spot).interior, 0.0f);
+            case InputSeason:
+                return Ask(SXC_CONDITION_SEASON, spot, false, 0.0f);
+            case InputDaylight:
+                return Ask(SXC_CONDITION_DAYLIGHT, spot, false, SkyLight());
+            case InputBurn:
+                return Ask(SXC_CONDITION_BURN, spot, false, 0.0f);
+            case InputFrost:
+                return Ask(SXC_CONDITION_FROST, spot, false, 0.0f);
+            case InputLiquidDepth: {
+                const SXC::Conditions::Place& place = PlaceAt(spot);
+                return LiquidPasses(place.category, liquid) ? SXC::Conditions::DepthOf(place, spot.z) : 0.0f;
+            }
+            case InputFlowSpeed: {
+                const SXC::Conditions::Place& place = PlaceAt(spot);
+                float fx = 0.0f, fy = 0.0f, weight = 0.0f;
+
+                if (!place.liquid || place.underwaterMap || spot.z > place.surface + kFlowAbove || !SXC::Water::FlowAt(spot.x, spot.y, fx, fy, weight)) {
+                    return 0.0f;
+                }
+
+                return std::sqrt(fx * fx + fy * fy);
             }
             default:
                 return 0.0f;
         }
     }
 
-    float Factor(uint32_t id, float x, float y, float z, float* input) {
+    float Factor(uint32_t id, const Spot& spot, float* input) {
         if (!s_curves || !id) {
             return 1.0f;
         }
@@ -264,7 +396,7 @@ namespace SXC::Curves {
             return 1.0f;
         }
 
-        const float in = Read(found->second.input, x, y, z);
+        const float in = Read(found->second.input, spot, found->second.liquid);
 
         if (input) {
             *input = in;
@@ -286,5 +418,13 @@ namespace SXC::Curves {
 
         const std::string& name = row.String(s_name);
         return name.empty() ? "#" + std::to_string(id) : name;
+    }
+
+    bool HasProvider() {
+        return s_provider != nullptr;
+    }
+
+    const sxc_conditions_api* Api() {
+        return &s_api;
     }
 }

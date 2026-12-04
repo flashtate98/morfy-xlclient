@@ -36,6 +36,8 @@ namespace SXC::ParticleOverrides {
         FieldSpeedVariation = 10,   // x speed, either way
         FieldDrag = 11,             // per second
         FieldAirWind = 12,          // drag towards the wind's velocity: value 0 x the wind, value 1 the air drag (0: the drag's)
+        FieldCurrent = 13,          // drag towards the river's flow while the emitter is in the water or at its surface: value 0
+                                    // x the flow, value 1 the water drag (0: the drag's)
         FieldCount
     };
 

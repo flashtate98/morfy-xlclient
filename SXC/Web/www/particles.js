@@ -191,25 +191,55 @@ function evalCurve(curveId, x) {
   return 1;
 }
 
-// The inputs where the selected emitter is (else the model's first emitter).
-function inputsNow() {
+// The selected emitter's readout (else the model's first emitter's): its inputs and its place.
+function emitterNow() {
   if (!emitters || emitters.error) return null;
-  const e = emitters.emitters[selEmitter] || emitters.emitters.find((x) => x);
+  return emitters.emitters[selEmitter] || emitters.emitters.find((x) => x) || null;
+}
+
+function inputsNow() {
+  const e = emitterNow();
   return e ? e.inputs : null;
+}
+
+// What curve `c` reads now at the selected emitter: liquid inputs come unfiltered, the curve's filter is applied here by
+// the emitter's liquid category.
+function curveInputNow(c) {
+  const e = emitterNow();
+  if (!c || !e) return undefined;
+  const v = e.inputs[c.Input];
+  const info = inputInfo(c.Input);
+  if (v === undefined || !info || !info.liquid) return v;
+  const filter = (schema.liquids || []).find((l) => l.id === (c.Liquid || 0));
+  return filter && e.place && filter.categories.includes(e.place.category) ? v : 0;
+}
+
+function valueText(info, v) {
+  if (!info) return fmt(v);
+  if (info.unit === 'h') return hours(v);
+  return fmt(v) + (info.unit ? ' ' + info.unit : '');
 }
 
 function inputText(inputId, v) {
   const info = inputInfo(inputId);
   if (v === undefined) return '-';
-  return (info ? info.name.toLowerCase() : '?') + ' ' + (info && info.wraps ? hours(v) : fmt(v));
+  return (info ? info.name.toLowerCase() : '?') + ' ' + valueText(info, v);
 }
 
 function factorNow(curveId) {
   const c = rows('Curves').find((r) => r.id === curveId);
-  const inputs = inputsNow();
-  if (!c || !inputs) return null;
-  const x = inputs[c.Input];
+  const x = curveInputNow(c);
+  if (x === undefined) return null;
   return { factor: evalCurve(curveId, x), text: inputText(c.Input, x) };
+}
+
+// The emitter's place, for the curve editor's caption.
+function placeText(e) {
+  if (!e || !e.place) return '';
+  const p = e.place;
+  const where = p.interior ? 'interior' : 'exterior';
+  const liquid = p.underwaterMap ? 'underwater map' : p.liquid ? ['fresh water', 'salt water', 'magma', 'slime'][p.category] || 'liquid' : 'no liquid';
+  return where + ', ' + liquid + (p.object ? '' : ' (no world object: asked at its spot)');
 }
 
 // --- edits -----------------------------------------------------------------------------------------------------------------
@@ -222,7 +252,7 @@ function startValue(field, kind) {
   if (kind === KIND.max) return [own * 2 || 1];
   if (field === 1) return [1];                       // Off: off
   if (field === 3) return [0, 0, -Math.abs(own)];    // gravity vector: straight down at the model's strength
-  if (field === 12) return [1, 0];                   // air wind: the wind as it blows, the emitter's own drag
+  if (field === 12 || field === 13) return [1, 0];   // air wind / current: as it blows or flows, the emitter's own drag
   if (field === 4) return [1];
   return [own];
 }
@@ -599,16 +629,32 @@ builders.right = () => {
   const name = el('input', { key: 'curvename-' + c.id, value: c.Name, style: 'width:150px' });
   name.oninput = () => setThrottled('Curves', c.id, 'Name', name.value);
   const input = el('select', { key: 'curveinput-' + c.id });
-  input.append(...schema.inputs.map((i) => el('option', { value: i.id, textContent: i.name, title: i.tooltip })));
+  const groups = [];
+  for (const i of schema.inputs) if (!groups.includes(i.group || '')) groups.push(i.group || '');
+  for (const gname of groups) {
+    const og = el('optgroup', { label: gname || 'Inputs' });
+    og.append(...schema.inputs.filter((i) => (i.group || '') === gname)
+      .map((i) => el('option', { value: i.id, textContent: i.name + (i.unit && i.unit !== 'h' ? ' (' + i.unit + ')' : ''), title: i.tooltip })));
+    input.append(og);
+  }
   input.value = c.Input;
   input.onchange = () => set('Curves', c.id, 'Input', parseInt(input.value, 10));
   const uses = curveUses(c.id);
   const del = el('button', { className: 'ghost', textContent: 'Delete curve', disabled: uses > 0, title: uses ? 'In use' : 'Delete it and its keys', onclick: () => deleteCurve(c.id).catch(fail) });
-  box.append(el('div', { className: 'row' }, el('label', {}, 'Name ', name), el('label', {}, 'Input ', input),
-    el('span', { className: 'muted', textContent: uses ? 'used by ' + uses + (uses === 1 ? ' line' : ' lines') : 'unused' }), del));
+  const info = inputInfo(c.Input) || { min: 0, max: 1, wraps: false, name: '?', unit: '' };
+  const head = el('div', { className: 'row' }, el('label', {}, 'Name ', name), el('label', {}, 'Input ', input));
+  if (info.liquid) {
+    const filter = el('select', { key: 'curveliquid-' + c.id, title: 'Which liquids count (LiquidType\'s Type)' });
+    filter.append(...(schema.liquids || []).map((l) => el('option', { value: l.id, textContent: l.name })));
+    filter.value = c.Liquid || 0;
+    filter.onchange = () => set('Curves', c.id, 'Liquid', parseInt(filter.value, 10));
+    head.append(el('label', {}, 'Liquid ', filter));
+  }
+  head.append(el('span', { className: 'muted', textContent: uses ? 'used by ' + uses + (uses === 1 ? ' line' : ' lines') : 'unused' }), del);
+  box.append(head);
+  if (info.tooltip) box.append(el('p', { className: 'hint', textContent: info.tooltip }));
 
   // The graph: factor 0..2 over the input's range, the keys, and where the input is now (live).
-  const info = inputInfo(c.Input) || { min: 0, max: 1, wraps: false, name: '?' };
   const L = 34, R = 508, Tp = 22, B = 162;
   const px = (x) => L + (x - info.min) / (info.max - info.min) * (R - L);
   const py = (v) => B - Math.min(2, Math.max(0, v)) / 2 * (B - Tp);
@@ -617,7 +663,7 @@ builders.right = () => {
   const g = svg('svg', { class: 'graph', viewBox: '0 0 520 190', role: 'img', 'aria-label': 'The curve: factor over its input' });
   g.append(svg('line', { x1: L, x2: R, y1: py(1), y2: py(1), stroke: '#4a4f58', 'stroke-dasharray': '4 4' }),
     svg('line', { x1: L, x2: R, y1: B, y2: B, stroke: '#3b3f47' }));
-  for (const [txt, x, y, anchor] of [['×2', 6, 26], ['×1', 6, py(1) + 4], ['×0', 6, 166], [info.wraps ? '00:00' : String(info.min), L, 182], [info.wraps ? '24:00' : String(info.max), R, 182, 'end']]) {
+  for (const [txt, x, y, anchor] of [['×2', 6, 26], ['×1', 6, py(1) + 4], ['×0', 6, 166], [valueText(info, info.min), L, 182], [valueText(info, info.max), R, 182, 'end']]) {
     const t = svg('text', { x, y, fill: '#a3a8b0', 'font-size': 11 });
     if (anchor) t.setAttribute('text-anchor', anchor);
     t.textContent = txt;
@@ -630,8 +676,7 @@ builders.right = () => {
   for (const k of keysOf(c.id)) g.append(svg('circle', { cx: px(k.At), cy: py(k.Factor), r: 5, fill: '#16171a', stroke: '#e8e8e8', 'stroke-width': 2 }));
   const caption = el('p', { className: 'hint' });
   onLive('right', () => {
-    const inputs = inputsNow();
-    const v = inputs ? inputs[c.Input] : undefined;
+    const v = curveInputNow(c);
     const shown = v !== undefined;
     marker.setAttribute('visibility', shown ? 'visible' : 'hidden');
     dot.setAttribute('visibility', shown ? 'visible' : 'hidden');
@@ -639,7 +684,9 @@ builders.right = () => {
     const x = px(Math.min(info.max, Math.max(info.min, v)));
     marker.setAttribute('x1', x); marker.setAttribute('x2', x);
     dot.setAttribute('cx', x); dot.setAttribute('cy', py(evalCurve(c.id, v)));
-    caption.textContent = 'Now: ' + inputText(c.Input, v) + ' gives ×' + fmt(evalCurve(c.id, v)) + ' (yellow' + (info.local ? ', at the selected emitter' : '') + ').';
+    const where = placeText(emitterNow());
+    caption.textContent = 'Now: ' + inputText(c.Input, v) + ' gives ×' + fmt(evalCurve(c.id, v)) + ' (yellow' + (info.local ? ', at the selected emitter' : '') + ')' +
+      (where ? ' - ' + where : '') + '.';
   });
   box.append(g, caption);
 

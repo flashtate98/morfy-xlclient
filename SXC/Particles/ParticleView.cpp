@@ -14,6 +14,7 @@
 #endif
 #include "SXC/Api/sxc_world.h"
 #include "SXC/Conditions/Curves.h"
+#include "SXC/Conditions/Place.h"
 #include "SXC/Data/Data.h"
 #include "SXC/Particles/ParticleOverrides.h"
 #include "SXC/ThirdParty/imgui/imgui.h"
@@ -205,6 +206,7 @@ namespace {
             case FieldSpeedVariation: v[0] = e->m_params.m_variation; break;
             case FieldDrag: v[0] = e->m_drag; break;
             case FieldAirWind: v[0] = 1.0f; v[1] = 0.0f; break;   // the wind as it blows, the emitter's own drag
+            case FieldCurrent: v[0] = 1.0f; v[1] = 0.0f; break;   // the river as it flows, the emitter's own drag
             case FieldOff: v[0] = 1.0f; break;
             default: break;
         }
@@ -612,7 +614,8 @@ namespace {
             out += ",\"now\":{";
             const float now[] = { 0.0f, 0.0f, e->m_params.m_gravity, e->m_params.m_gravity, e->m_sxcOverride.wind ? e->m_sxcOverride.windScale : 0.0f,
                                   e->m_params.m_emissionRate, e->m_params.m_emissionRateVariation, e->m_params.m_life, e->m_params.m_lifeVariation,
-                                  e->m_params.m_speed, e->m_params.m_variation, e->m_drag, e->m_sxcOverride.airWind ? e->m_sxcOverride.airScale : 0.0f };
+                                  e->m_params.m_speed, e->m_params.m_variation, e->m_drag, e->m_sxcOverride.airWind ? e->m_sxcOverride.airScale : 0.0f,
+                                  e->m_sxcOverride.current ? e->m_sxcOverride.currentScale : 0.0f };
 
             for (uint32_t f = 0; f < fieldCount; f++) {
                 out += f ? "," : "";
@@ -626,15 +629,25 @@ namespace {
                 out += "\"" + std::to_string(fields[f].id) + "\":" + SXC::Web::Number(OwnValue(e, fields[f].id));
             }
 
-            // The inputs where the emitter is (the wind differs by spot).
+            // The inputs where the emitter is (the wind differs by spot). Liquid inputs unfiltered: the page applies a
+            // curve's filter to them by the place's category.
+            SXC::Curves::Spot spot;
+            spot.x = at.x;
+            spot.y = at.y;
+            spot.z = at.z;
+            spot.model = model;
             out += "},\"inputs\":{";
 
             for (uint32_t k = 0; k < inputCount; k++) {
                 out += k ? "," : "";
-                out += "\"" + std::to_string(inputs[k].id) + "\":" + SXC::Web::Number(SXC::Curves::Read(inputs[k].id, at.x, at.y, at.z));
+                out += "\"" + std::to_string(inputs[k].id) + "\":" + SXC::Web::Number(SXC::Curves::Read(inputs[k].id, spot, SXC::Curves::LiquidAny));
             }
 
-            out += "}}";
+            const SXC::Conditions::Place& place = SXC::Conditions::PlaceOf(model, at);
+            out += "},\"place\":{\"object\":" + std::string(place.object ? "true" : "false") + ",\"interior\":" + (place.interior ? "true" : "false") +
+                   ",\"underwaterMap\":" + (place.underwaterMap ? "true" : "false") + ",\"liquid\":" + (place.liquid ? "true" : "false") +
+                   ",\"category\":" + std::to_string(place.category) + ",\"liquidType\":" + std::to_string(place.liquidType) +
+                   ",\"surface\":" + SXC::Web::Number(place.surface) + "}}";
         }
 
         return out + "]}";
@@ -661,10 +674,16 @@ namespace {
             out += "{\"id\":" + std::to_string(inputs[k].id) + ",\"name\":" + SXC::Web::Quote(inputs[k].name) + ",\"min\":" +
                    SXC::Web::Number(inputs[k].minimum) + ",\"max\":" + SXC::Web::Number(inputs[k].maximum) + ",\"wraps\":" +
                    (inputs[k].wraps ? "true" : "false") + ",\"local\":" + (inputs[k].local ? "true" : "false") + ",\"tooltip\":" +
-                   SXC::Web::Quote(inputs[k].tooltip) + "}";
+                   SXC::Web::Quote(inputs[k].tooltip) + ",\"unit\":" + SXC::Web::Quote(inputs[k].unit) + ",\"group\":" +
+                   SXC::Web::Quote(inputs[k].group) + ",\"liquid\":" + (inputs[k].liquid ? "true" : "false") + "}";
         }
 
-        return out + "]}";
+        // The liquid filter's values (Curves.Liquid) and which LiquidType categories each lets through.
+        out += "],\"liquids\":[{\"id\":0,\"name\":\"all water\",\"categories\":[0,1,3]},{\"id\":1,\"name\":\"any\",\"categories\":[0,1,2,3]},"
+               "{\"id\":2,\"name\":\"fresh water\",\"categories\":[0]},{\"id\":3,\"name\":\"salt water\",\"categories\":[1]},"
+               "{\"id\":4,\"name\":\"magma\",\"categories\":[2]},{\"id\":5,\"name\":\"slime\",\"categories\":[3]}]";
+        out += ",\"provider\":" + std::string(SXC::Curves::HasProvider() ? "true" : "false");
+        return out + "}";
     }
 
     // "model:emitter" selects (the Particles panel follows, the emitters are circled over the world); "" clears.

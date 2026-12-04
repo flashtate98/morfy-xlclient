@@ -9,13 +9,18 @@
 #include "Engine/Source/Model2/M2Model.h"
 #include "Engine/Source/Model2/M2Shared.h"
 #include "Engine/Source/Services/ParticleSystem2.h"
+#include "Engine/Source/Tempest/C3Vector.h"
 #include "Engine/Source/Tempest/C44Matrix.h"
 #include "SXC/Conditions/Curves.h"
+#include "SXC/Conditions/Place.h"
 #include "SXC/Data/Data.h"
 #include "SXC/Settings/Settings.h"
+#include "SXC/Water/Flow.h"
 
 namespace {
     using namespace SXC::ParticleOverrides;
+
+    constexpr float kCurrentAbove = 1.0f;   // yd above the surface an emitter still counts as at it (the current carries it)
 
     constexpr FieldInfo kFields[] = {
         { FieldOff, "Off", 1, 0.0f, 1.0f, "How much the emitter is off: 1 emits nothing (its live particles finish), between thins it "
@@ -44,6 +49,11 @@ namespace {
                                                                "First: x the wind's speed (1 = as it blows; factors scale it). Second: the "
                                                                "air drag per second, 0 = the emitter's own drag (1 if it has none); higher "
                                                                "= lighter. Wins over Dynamic wind (as retail)." },
+        { FieldCurrent, "Current (water)", 2, 0.0f, 10.0f, "Ours: while the emitter is in the water or at its surface, the particles "
+                                                           "are carried by the river - their drag pulls them towards the flow's speed "
+                                                           "(authored rivers only; still water carries nothing). First: x the flow "
+                                                           "(1 = as it flows; factors scale it). Second: the water drag per second, 0 "
+                                                           "= the emitter's own drag (1 if it has none). Adds to the air wind." },
     };
 
     SXC::Data::Table* s_table;
@@ -308,6 +318,12 @@ namespace {
                 e->m_windVectorZ = data.m_windVector.z;
                 e->m_windTime = data.m_windTime;
                 break;
+            case FieldCurrent:
+                o.current = false;
+                o.currentScale = 1.0f;
+                o.currentDrag = 0.0f;
+                o.flow[0] = o.flow[1] = o.flow[2] = 0.0f;
+                break;
             case FieldEmissionRateVariation: e->m_params.m_emissionRateVariation = o.rateVariation; break;
             case FieldLife: e->m_params.m_life = o.life; break;
             case FieldLifeVariation: e->m_params.m_lifeVariation = o.lifeVariation; break;
@@ -401,6 +417,15 @@ namespace {
                 o.airScale = Clamp(f, f.base[0] * factor);
                 o.airDrag = f.base[1];
                 return true;
+            case FieldCurrent:
+                if (!f.hasBase) {
+                    return false;
+                }
+
+                o.current = true;
+                o.currentScale = Clamp(f, f.base[0] * factor);
+                o.currentDrag = f.base[1];
+                return true;   // the flow itself: Apply, where the emitter's place is known
             default:
                 return false;
         }
@@ -564,6 +589,11 @@ namespace SXC::ParticleOverrides {
                 }
 
                 uint32_t applied = 0;
+                Curves::Spot spot;
+                spot.x = transform.d0;
+                spot.y = transform.d1;
+                spot.z = transform.d2;
+                spot.model = model;
 
                 // "Off" last: it thins out whatever rate the other fields left.
                 for (int pass = 0; pass < 2; pass++) {
@@ -576,7 +606,7 @@ namespace SXC::ParticleOverrides {
                         float factor = f.hasFlat ? f.flat : 1.0f;
 
                         for (const uint32_t curve : f.curves) {
-                            factor *= Curves::Factor(curve, transform.d0, transform.d1, transform.d2);
+                            factor *= Curves::Factor(curve, spot);
                         }
 
                         if (Set(emitter, field, f, factor)) {
@@ -589,6 +619,23 @@ namespace SXC::ParticleOverrides {
                     if ((o.applied & ~applied) & (1u << field)) {
                         Restore(emitter, data, field);
                     }
+                }
+
+                // The current: the river's flow (world axes) where the emitter is in the water or at its surface;
+                // CParticleEmitter2::Update turns it into the particles' space.
+                if (applied & (1u << FieldCurrent)) {
+                    const Conditions::Place& place = Conditions::PlaceOf(model, C3Vector(spot.x, spot.y, spot.z));
+                    float fx = 0.0f, fy = 0.0f, weight = 0.0f;
+                    const bool wet = place.liquid && !place.underwaterMap && spot.z <= place.surface + kCurrentAbove;
+
+                    if (wet && SXC::Water::FlowAt(spot.x, spot.y, fx, fy, weight)) {
+                        o.flow[0] = fx * o.currentScale;
+                        o.flow[1] = fy * o.currentScale;
+                    } else {
+                        o.flow[0] = o.flow[1] = 0.0f;
+                    }
+
+                    o.flow[2] = 0.0f;
                 }
 
                 o.applied = applied;

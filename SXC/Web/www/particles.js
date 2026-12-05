@@ -254,6 +254,7 @@ function startValue(field, kind) {
   if (field === 3) return [0, 0, -Math.abs(own)];    // gravity vector: straight down at the model's strength
   if (field === 12 || field === 13) return [1, 0];   // air wind / current: as it blows or flows, the emitter's own drag
   if (field === 4) return [1];
+  if (e && e.ownAll && e.ownAll[field]) return e.ownAll[field].slice();   // the newer fields: every value as the model has it
   return [own];
 }
 
@@ -541,10 +542,13 @@ builders.result = () => {
   for (const f of schema.fields) {
     const pick = (kind) => {
       const o = own.filter((r) => r.Field === f.id && r.Kind === kind).pop();
-      if (o) return { v: o.Value[0], src: 'emitter' };
+      if (o) return { v: o.Value[0], all: o.Value, src: 'emitter' };
       const r = fromRole.filter((x) => x.Field === f.id && x.Kind === kind).pop();
-      return r ? { v: r.Value[0], src: 'role' } : null;
+      return r ? { v: r.Value[0], all: r.Value, src: 'role' } : null;
     };
+    // Fields with several values (area, spread, colour...) show them all: "a / b / c".
+    const count = f.values > 1 ? f.values : 1;
+    const joined = (list) => list.slice(0, count).map(fmt).join(' / ');
     const cell = (kind, placeholder) => {
       const got = pick(kind);
       const ownRow = ownLines(key, selEmitter).find((r) => r.Field === f.id && r.Kind === kind);
@@ -573,6 +577,7 @@ builders.result = () => {
     const base = pick(KIND.base), flat = pick(KIND.flat), min = pick(KIND.min), max = pick(KIND.max);
     const touched = curves.length || base || flat || min || max;
     const current = () => selEmitterData() || e;
+    const ownList = () => { const c = current(); return (c.ownAll && c.ownAll[f.id]) || [c.own[f.id]]; };
     const compute = () => {
       let factor = 1;
       const parts = curves.map((r) => { const n = factorNow(r.Curve); const v = n ? n.factor : 1; factor *= v; return '×' + fmt(v); });
@@ -581,19 +586,35 @@ builders.result = () => {
       let out = raw;
       if (min && out < min.v) out = min.v;
       if (max && out > max.v) out = max.v;
-      return { parts, raw, out };
+      // Every value of a multi-value field the same way (the factor and the limits on each).
+      const bases = base ? base.all : ownList();
+      const outs = bases.slice(0, count).map((v) => {
+        let x = v * (flat ? flat.v : 1) * factor;
+        if (min && x < min.v) x = min.v;
+        if (max && x > max.v) x = max.v;
+        return x;
+      });
+      return { parts, raw, out, outs };
     };
     const factors = el('span', { className: 'mono muted' });
     liveText('result', factors, () => compute().parts.join(' ') || '-');
     const applied = el('span', { className: 'applied', style: 'color:' + (touched ? 'var(--ok)' : 'var(--text)') });
-    liveText('result', applied, () => { const { out } = compute(); return f.id === 1 ? (out >= 1 ? 'off' : out <= 0 ? 'on' : fmt(out)) : fmt(out); });
+    liveText('result', applied, () => {
+      const { out, outs } = compute();
+      if (count > 1) return joined(outs);
+      return f.id === 1 ? (out >= 1 ? 'off' : out <= 0 ? 'on' : fmt(out)) : fmt(out);
+    });
     const clamped = el('span', { className: 'clamped' });
-    liveText('result', clamped, () => { const { raw, out } = compute(); return out !== raw ? ' ' + (out > raw ? 'raised from ' : 'cut from ') + fmt(raw) : ''; });
+    liveText('result', clamped, () => { const { raw, out } = compute(); return count === 1 && out !== raw ? ' ' + (out > raw ? 'raised from ' : 'cut from ') + fmt(raw) : ''; });
     const inGame = el('span', { className: 'mono muted', title: 'What the emitter uses this frame' });
-    liveText('result', inGame, () => f.id === 1 ? '' : fmt(current().now[f.id]));
+    liveText('result', inGame, () => {
+      if (f.id === 1) return '';
+      const c = current();
+      return count > 1 && c.nowAll && c.nowAll[f.id] ? joined(c.nowAll[f.id]) : fmt(c.now[f.id]);
+    });
     grid.append(
       el('span', { textContent: f.name, title: f.tooltip, style: touched ? '' : 'color:var(--muted)' }),
-      cell(KIND.base, f.id === 1 ? '0 (on)' : () => fmt(current().own[f.id])),
+      cell(KIND.base, f.id === 1 ? '0 (on)' : () => (count > 1 ? joined(ownList()) : fmt(current().own[f.id]))),
       cell(KIND.flat, '1'),
       factors,
       cell(KIND.min, 'none'),
@@ -603,7 +624,7 @@ builders.result = () => {
   }
   return [el('section', { className: 'box', style: 'overflow-x:auto' },
     el('h2', { textContent: 'Emitter #' + selEmitter + ': result now' }), grid,
-    el('p', { className: 'hint', textContent: 'Typing in a cell sets the emitter\'s own value (yellow); ↺ deletes it and the role\'s (blue) or the model\'s own (grey) applies again. Empty min / max: no limit. Gravity\'s and the winds\' bases have more values: edit those in the lines above.' }))];
+    el('p', { className: 'hint', textContent: 'Typing in a cell sets the emitter\'s own value (yellow); ↺ deletes it and the role\'s (blue) or the model\'s own (grey) applies again. Empty min / max: no limit. A property with several values (gravity vector, winds, area, spread, spin, colour...) shows them all as a / b / c; its cell edits the first - edit the rest in the lines above.' }))];
 };
 
 builders.right = () => {

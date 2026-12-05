@@ -38,6 +38,17 @@ namespace SXC::ParticleOverrides {
         FieldAirWind = 12,          // drag towards the wind's velocity: value 0 x the wind, value 1 the air drag (0: the drag's)
         FieldCurrent = 13,          // drag towards the river's flow while the emitter is in the water or at its surface: value 0
                                     // x the flow, value 1 the water drag (0: the drag's)
+        FieldArea = 14,             // where particles start: width, length (a sphere's inner and outer radius, a spline's start
+                                    // and end along it, 0..1); factors scale both
+        FieldSpread = 15,           // latitude, longitude in degrees (the editor's; radians in the emitter); factors scale both
+        FieldZSource = 16,          // particles fly away from a point this far below the emitter (0: along its direction)
+        FieldSpin = 17,             // degrees per second, and its variation either way; factors scale both
+        FieldInitialSpin = 18,      // degrees at birth, and its variation either way; factors scale both
+        FieldSize = 19,             // x the size over the particle's life (the model's track)
+        FieldSizeVariation = 20,    // x, y: x the size, either way, per particle
+        FieldTailLength = 21,       // a tail particle's length, x its speed
+        FieldColour = 22,           // x the colour over the particle's life: r, g, b; factors scale all three
+        FieldOpacity = 23,          // x the alpha over the particle's life
         FieldCount
     };
 
@@ -86,6 +97,12 @@ namespace SXC::ParticleOverrides {
     // The model's own value of a field (what applies without lines): the emitter's saved value once lines touched it,
     // its current one otherwise. A field's first value; gravity as its strength.
     float OwnValue(const CParticleEmitter2* emitter, uint32_t field);
+
+    // Every value of a field (up to 4, the editor's units: degrees for angles) for emitter `index` of `model`: the model's
+    // own (what applies without lines; an animated track's value this frame), and what applies now. For the fields from
+    // Emission area on; the older ones fill out[0] from OwnValue and leave `now` to the caller (out[] zero).
+    void OwnValues(const CM2Model* model, uint32_t index, uint32_t field, float out[4]);
+    void NowValues(const CM2Model* model, uint32_t index, uint32_t field, float out[4]);
 
     // CM2Model::AnimateParticleST, after the tracks set the emitter's values and before Update: this frame's lines on
     // emitter `index`, and the model's own values back for the fields that lost theirs. `transform`: the emitter's in

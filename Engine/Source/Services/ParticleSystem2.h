@@ -359,6 +359,15 @@ class CParticleEmitter2 {
         float currentScale = 1.0f, currentDrag = 0.0f;
         float flow[3] = { 0.0f, 0.0f, 0.0f };
         float water[3] = { 0.0f, 0.0f, 0.0f };
+        // Saved too (static: set only at init): the spin, the size variation, the tail.
+        float initialSpin = 0.0f, initialSpinVariation = 0.0f, spin = 0.0f, spinVariation = 0.0f;
+        float sizeVariation[2] = { 0.0f, 0.0f };
+        float tailLength = 0.0f;
+        // The editor's multipliers on the lifetime tracks, per particle in BuildVertex: size, colour (clamped to the
+        // byte), alpha. 1 = the model's own.
+        float size = 1.0f;
+        float colour[3] = { 1.0f, 1.0f, 1.0f };
+        float opacity = 1.0f;
     };
     SxcOverride m_sxcOverride;
     CTexture* m_texture3 = nullptr;   // SXC: a retail multi-texture emitter's third texture (m_texture2 its second)

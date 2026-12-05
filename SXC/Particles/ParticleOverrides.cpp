@@ -54,7 +54,31 @@ namespace {
                                                            "(authored rivers only; still water carries nothing). First: x the flow "
                                                            "(1 = as it flows; factors scale it). Second: the water drag per second, 0 "
                                                            "= the emitter's own drag (1 if it has none). Adds to the air wind." },
+        { FieldArea, "Emission area", 2, 0.0f, 20.0f, "Where particles start: width and length in yd (a plane). A sphere emitter reads "
+                                                      "them as its inner and outer radius, a spline as where along it to start and end "
+                                                      "(0..1). Factors scale both: x0.5 halves the area." },
+        { FieldSpread, "Spread", 2, 0.0f, 180.0f, "Degrees: how far from the emitter's direction particles may fly (latitude: 0 a "
+                                                  "straight jet, 90 a half sphere, 180 all round) and the longitude (around it). "
+                                                  "Factors scale both." },
+        { FieldZSource, "Z source", 1, 0.0f, 10.0f, "yd: particles fly away from a point this far below the emitter instead of along "
+                                                    "its direction - a fountain's burst. 0 = off." },
+        { FieldSpin, "Spin", 2, -720.0f, 720.0f, "Degrees per second a particle turns, and its variation either way. Factors scale both." },
+        { FieldInitialSpin, "Initial spin", 2, -180.0f, 180.0f, "Degrees a particle is turned at birth, and its variation either way "
+                                                                "(180: any angle). Factors scale both." },
+        { FieldSize, "Size", 1, 0.0f, 10.0f, "x the size over the particle's life (the model's track keeps its shape: grow, shrink). "
+                                             "A curve on it: smoke puffing bigger in the wind, embers smaller in the rain." },
+        { FieldSizeVariation, "Size variation", 2, 0.0f, 2.0f, "x the size per particle, either way (0 = all alike). First: the "
+                                                               "width, and the height too; second: the height on its own, "
+                                                               "used only by emitters flagged 0x800000." },
+        { FieldTailLength, "Tail length", 1, 0.0f, 10.0f, "A tail particle's length (x its speed); only emitters drawn with a tail." },
+        { FieldColour, "Colour", 3, 0.0f, 4.0f, "x the colour over the particle's life: red, green, blue (1 = the model's; above 1 "
+                                                "brightens until the channel is full). Factors scale all three: a curve dims the "
+                                                "flame at dawn." },
+        { FieldOpacity, "Opacity", 1, 0.0f, 4.0f, "x the alpha over the particle's life (1 = the model's; 0 = invisible). A curve on "
+                                                  "it: fog particles thinning with the heat, thickening with moisture." },
     };
+
+    constexpr float kRadians = 3.14159265f / 180.0f;
 
     SXC::Data::Table* s_table;
     SXC::Data::Table* s_roles;
@@ -277,7 +301,150 @@ namespace {
             o.gravityDir[k] = e->m_sxcRetail.gravityDir[k];
         }
 
+        o.initialSpin = e->m_params.m_initialSpin;
+        o.initialSpinVariation = e->m_params.m_initialSpinVariation;
+        o.spin = e->m_params.m_spin;
+        o.spinVariation = e->m_params.m_spinVariation;
+        o.sizeVariation[0] = e->m_params.m_scaleVariationX;
+        o.sizeVariation[1] = e->m_params.m_scaleVariationY;
+        o.tailLength = e->m_params.m_tailLength;
         o.saved = true;
+    }
+
+    // The emission area, spread and z source come from tracks the model may animate: an animated one is written every frame
+    // before the lines (so the emitter holds the model's own value now), a static one only at init (so its own value is
+    // the track's single key). Same test as CM2Model::AnimateParticleST.
+    bool Animated(const M2Track<float>& track, const CM2Model* model) {
+        const uint32_t count = track.m_sequenceTimes.m_count;
+        return count > 1 || (count == 1 && track.m_sequenceTimes[0].m_count > model->m_uint90);
+    }
+
+    float StaticKey(const M2Track<float>& track) {
+        return track.m_sequenceKeys.m_count && track.m_sequenceKeys[0].m_count ? track.m_sequenceKeys[0][0] : 0.0f;
+    }
+
+    float Own(const M2Track<float>& track, const CM2Model* model, float now) {
+        return Animated(track, model) ? now : StaticKey(track);
+    }
+
+    // The emitter's area and spread as its type keeps them.
+    void GetArea(const CParticleEmitter2* e, float& width, float& length) {
+        switch (e->m_emitterType) {
+            case CParticleEmitter2::PET_PLANE_EMITTER: {
+                const auto* p = static_cast<const CPlaneParticleEmitter*>(e);
+                width = p->m_width;
+                length = p->m_height;
+                return;
+            }
+            case CParticleEmitter2::PET_SPHERE_EMITTER: {
+                const auto* s = static_cast<const CSphereParticleEmitter*>(e);
+                width = s->m_minRadius;
+                length = s->m_maxRadius;
+                return;
+            }
+            case CParticleEmitter2::PET_SPLINE_EMITTER: {
+                const auto* s = static_cast<const CSplineParticleEmitter*>(e);
+                width = s->m_start;
+                length = s->m_end;
+                return;
+            }
+            default:
+                width = length = 0.0f;
+        }
+    }
+
+    void GetSpread(const CParticleEmitter2* e, float& latitude, float& longitude) {
+        switch (e->m_emitterType) {
+            case CParticleEmitter2::PET_PLANE_EMITTER: {
+                const auto* p = static_cast<const CPlaneParticleEmitter*>(e);
+                latitude = p->m_latitude;
+                longitude = p->m_longitude;
+                return;
+            }
+            case CParticleEmitter2::PET_SPHERE_EMITTER: {
+                const auto* s = static_cast<const CSphereParticleEmitter*>(e);
+                latitude = s->m_latitude;
+                longitude = s->m_longitude;
+                return;
+            }
+            case CParticleEmitter2::PET_SPLINE_EMITTER: {
+                const auto* s = static_cast<const CSplineParticleEmitter*>(e);
+                latitude = s->m_latitude;
+                longitude = s->m_longitude;
+                return;
+            }
+            default:
+                latitude = longitude = 0.0f;
+        }
+    }
+
+    // The model's own value of a field's components (`out`, up to 4) in the editor's units (degrees for angles).
+    void OwnValues(const CParticleEmitter2* e, const CM2Model* model, const M2Particle& data, uint32_t field, float out[4]) {
+        const CParticleEmitter2::SxcOverride& o = e->m_sxcOverride;
+        const bool saved = o.saved;
+        out[0] = out[1] = out[2] = out[3] = 0.0f;
+
+        switch (field) {
+            case FieldArea: {
+                float w, l;
+                GetArea(e, w, l);
+                out[0] = Own(data.m_widthTrack, model, w);
+                out[1] = Own(data.m_lengthTrack, model, l);
+                break;
+            }
+            case FieldSpread: {
+                float lat, lon;
+                GetSpread(e, lat, lon);
+                out[0] = Own(data.m_latitudeTrack, model, lat) / kRadians;
+                out[1] = Own(data.m_longitudeTrack, model, lon) / kRadians;
+                break;
+            }
+            case FieldZSource: out[0] = Own(data.m_zsourceTrack, model, e->m_params.m_zsource); break;
+            case FieldSpin:
+                out[0] = (saved ? o.spin : e->m_params.m_spin) / kRadians;
+                out[1] = (saved ? o.spinVariation : e->m_params.m_spinVariation) / kRadians;
+                break;
+            case FieldInitialSpin:
+                out[0] = (saved ? o.initialSpin : e->m_params.m_initialSpin) / kRadians;
+                out[1] = (saved ? o.initialSpinVariation : e->m_params.m_initialSpinVariation) / kRadians;
+                break;
+            case FieldSize: out[0] = 1.0f; break;
+            case FieldSizeVariation:
+                out[0] = saved ? o.sizeVariation[0] : e->m_params.m_scaleVariationX;
+                out[1] = saved ? o.sizeVariation[1] : e->m_params.m_scaleVariationY;
+                break;
+            case FieldTailLength: out[0] = saved ? o.tailLength : e->m_params.m_tailLength; break;
+            case FieldColour: out[0] = out[1] = out[2] = 1.0f; break;
+            case FieldOpacity: out[0] = 1.0f; break;
+            default: break;
+        }
+    }
+
+    // Writes a field's components (editor units) into the emitter.
+    void Write(CParticleEmitter2* e, uint32_t field, const float v[4]) {
+        CParticleEmitter2::SxcOverride& o = e->m_sxcOverride;
+
+        switch (field) {
+            case FieldArea: e->SetWidth(v[0]); e->SetHeight(v[1]); break;
+            case FieldSpread: e->SetLatitude(v[0] * kRadians); e->SetLongitude(v[1] * kRadians); break;
+            case FieldZSource: e->SetZsource(v[0]); break;
+            case FieldSpin: e->m_params.m_spin = v[0] * kRadians; e->m_params.m_spinVariation = v[1] * kRadians; break;
+            case FieldInitialSpin: e->m_params.m_initialSpin = v[0] * kRadians; e->m_params.m_initialSpinVariation = v[1] * kRadians; break;
+            case FieldSize: o.size = v[0] < 0.0f ? 0.0f : v[0]; break;
+            case FieldSizeVariation: e->m_params.m_scaleVariationX = v[0]; e->m_params.m_scaleVariationY = v[1]; break;
+            case FieldTailLength: e->m_params.m_tailLength = v[0]; break;
+            case FieldColour:
+                for (int k = 0; k < 3; k++) {
+                    o.colour[k] = v[k] < 0.0f ? 0.0f : v[k];
+                }
+                break;
+            case FieldOpacity: o.opacity = v[0] < 0.0f ? 0.0f : v[0]; break;
+            default: break;
+        }
+    }
+
+    bool IsComponentField(uint32_t field) {
+        return field >= FieldArea && field <= FieldOpacity;
     }
 
     // The model's own gravity back: strength and direction (a retail sideways one too).
@@ -294,8 +461,15 @@ namespace {
 
     // The model's own value back for a field that lost its lines (the emission rate needs nothing: the model sets it every
     // frame).
-    void Restore(CParticleEmitter2* e, const M2Particle& data, uint32_t field) {
+    void Restore(CParticleEmitter2* e, const CM2Model* model, const M2Particle& data, uint32_t field) {
         CParticleEmitter2::SxcOverride& o = e->m_sxcOverride;
+
+        if (IsComponentField(field)) {
+            float own[4];
+            OwnValues(e, model, data, field, own);
+            Write(e, field, own);
+            return;
+        }
 
         switch (field) {
             case FieldGravity:
@@ -348,9 +522,23 @@ namespace {
 
     // Applies one field; false when nothing applies (a field whose lines need a base it hasn't got), so its own value is
     // restored.
-    bool Set(CParticleEmitter2* e, uint32_t field, const FieldPlan& f, float factor) {
+    bool Set(CParticleEmitter2* e, const CM2Model* model, const M2Particle& data, uint32_t field, const FieldPlan& f, float factor) {
         CParticleEmitter2::SxcOverride& o = e->m_sxcOverride;
         const auto value = [&](float own) { return Clamp(f, (f.hasBase ? f.base[0] : own) * factor); };
+
+        // The newer fields: each component = clamp((base or own) x factor), the factor on all of them.
+        if (IsComponentField(field)) {
+            const FieldInfo* info = InfoOf(field);
+            float own[4], v[4];
+            OwnValues(e, model, data, field, own);
+
+            for (uint32_t k = 0; k < 4; k++) {
+                v[k] = k < info->values ? Clamp(f, (f.hasBase ? f.base[k] : own[k]) * factor) : own[k];
+            }
+
+            Write(e, field, v);
+            return true;
+        }
 
         switch (field) {
             case FieldOff: {
@@ -570,6 +758,46 @@ namespace SXC::ParticleOverrides {
         }
     }
 
+    void OwnValues(const CM2Model* model, uint32_t index, uint32_t field, float out[4]) {
+        out[0] = out[1] = out[2] = out[3] = 0.0f;
+        const CParticleEmitter2* e = model && index < model->m_shared->m_data->m_particles.m_count ? model->m_particleEmitters[index] : nullptr;
+
+        if (!e) {
+            return;
+        }
+
+        if (IsComponentField(field)) {
+            ::OwnValues(e, model, model->m_shared->m_data->m_particles[index], field, out);
+        } else {
+            out[0] = OwnValue(e, field);
+        }
+    }
+
+    void NowValues(const CM2Model* model, uint32_t index, uint32_t field, float out[4]) {
+        out[0] = out[1] = out[2] = out[3] = 0.0f;
+        const CParticleEmitter2* e = model && index < model->m_shared->m_data->m_particles.m_count ? model->m_particleEmitters[index] : nullptr;
+
+        if (!e) {
+            return;
+        }
+
+        const CParticleEmitter2::SxcOverride& o = e->m_sxcOverride;
+
+        switch (field) {
+            case FieldArea: GetArea(e, out[0], out[1]); break;
+            case FieldSpread: GetSpread(e, out[0], out[1]); out[0] /= kRadians; out[1] /= kRadians; break;
+            case FieldZSource: out[0] = e->m_params.m_zsource; break;
+            case FieldSpin: out[0] = e->m_params.m_spin / kRadians; out[1] = e->m_params.m_spinVariation / kRadians; break;
+            case FieldInitialSpin: out[0] = e->m_params.m_initialSpin / kRadians; out[1] = e->m_params.m_initialSpinVariation / kRadians; break;
+            case FieldSize: out[0] = o.size; break;
+            case FieldSizeVariation: out[0] = e->m_params.m_scaleVariationX; out[1] = e->m_params.m_scaleVariationY; break;
+            case FieldTailLength: out[0] = e->m_params.m_tailLength; break;
+            case FieldColour: out[0] = o.colour[0]; out[1] = o.colour[1]; out[2] = o.colour[2]; break;
+            case FieldOpacity: out[0] = o.opacity; break;
+            default: break;
+        }
+    }
+
     void Apply(const CM2Model* model, uint32_t index, const M2Particle& data, CParticleEmitter2* emitter, const C44Matrix& transform) {
         if (!emitter || !model->m_shared) {
             return;
@@ -609,7 +837,7 @@ namespace SXC::ParticleOverrides {
                             factor *= Curves::Factor(curve, spot);
                         }
 
-                        if (Set(emitter, field, f, factor)) {
+                        if (Set(emitter, model, data, field, f, factor)) {
                             applied |= 1u << field;
                         }
                     }
@@ -617,7 +845,7 @@ namespace SXC::ParticleOverrides {
 
                 for (uint32_t field = 1; field < FieldCount; field++) {
                     if ((o.applied & ~applied) & (1u << field)) {
-                        Restore(emitter, data, field);
+                        Restore(emitter, model, data, field);
                     }
                 }
 
@@ -646,7 +874,7 @@ namespace SXC::ParticleOverrides {
         if (o.applied) {
             for (uint32_t field = 1; field < FieldCount; field++) {
                 if (o.applied & (1u << field)) {
-                    Restore(emitter, data, field);
+                    Restore(emitter, model, data, field);
                 }
             }
 

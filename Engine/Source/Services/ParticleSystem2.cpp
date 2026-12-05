@@ -1677,6 +1677,27 @@ int32_t CParticleEmitter2::BuildVertex(const CParticle2& particle, ParticleVerte
         this->InterpolateAllTracks(particle, &color, &scale, &headCell, &tailCell);
     }
 
+    // Not in the original: SXC. The particle editor's size, colour and opacity on the lifetime tracks (kb: particle-editor).
+    {
+        const SxcOverride& o = this->m_sxcOverride;
+
+        if (o.size != 1.0f) {
+            scale.x *= o.size;
+            scale.y *= o.size;
+        }
+
+        if (o.colour[0] != 1.0f || o.colour[1] != 1.0f || o.colour[2] != 1.0f || o.opacity != 1.0f) {
+            const auto times = [](uint8_t channel, float k) {
+                const float v = channel * k;
+                return static_cast<uint8_t>(v <= 0.0f ? 0.0f : (v >= 255.0f ? 255.0f : v + 0.5f));
+            };
+            color.r = times(color.r, o.colour[0]);
+            color.g = times(color.g, o.colour[1]);
+            color.b = times(color.b, o.colour[2]);
+            color.a = times(color.a, o.opacity);
+        }
+    }
+
     // Not in the original: SXC. A retail emitter our particle shader draws: its layers' offsets and the alpha cutoff (EXP2,
     // by the particle's life as the alpha track) for AddVertex.
     s_sxcParticle = nullptr;

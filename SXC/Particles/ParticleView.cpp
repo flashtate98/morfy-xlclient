@@ -208,7 +208,11 @@ namespace {
             case FieldAirWind: v[0] = 1.0f; v[1] = 0.0f; break;   // the wind as it blows, the emitter's own drag
             case FieldCurrent: v[0] = 1.0f; v[1] = 0.0f; break;   // the river as it flows, the emitter's own drag
             case FieldOff: v[0] = 1.0f; break;
-            default: break;
+            default:
+                if (field >= FieldArea && g_selected) {   // the newer fields: every value as the model has it
+                    SXC::ParticleOverrides::OwnValues(g_selected, emitterIndex, field, v);
+                }
+                break;
         }
 
         for (uint32_t k = 0; k < 4; k++) {
@@ -617,17 +621,45 @@ namespace {
                                   e->m_params.m_speed, e->m_params.m_variation, e->m_drag, e->m_sxcOverride.airWind ? e->m_sxcOverride.airScale : 0.0f,
                                   e->m_sxcOverride.current ? e->m_sxcOverride.currentScale : 0.0f };
 
+            // Every value per field too (`nowAll`, `ownAll`; the editor's units), for the fields with more than one and the
+            // newer ones; `now` and `own` keep the first.
+            std::string nowAll, ownAll;
+
             for (uint32_t f = 0; f < fieldCount; f++) {
+                const uint32_t id = fields[f].id;
+                float nv[4], ov[4];
+                SXC::ParticleOverrides::NowValues(model, i, id, nv);
+                SXC::ParticleOverrides::OwnValues(model, i, id, ov);
+                const bool newer = id >= FieldArea;
+                const float nowFirst = newer ? nv[0] : (id < sizeof(now) / sizeof(now[0]) ? now[id] : 0.0f);
                 out += f ? "," : "";
-                out += "\"" + std::to_string(fields[f].id) + "\":" + SXC::Web::Number(fields[f].id < sizeof(now) / sizeof(now[0]) ? now[fields[f].id] : 0.0f);
+                out += "\"" + std::to_string(id) + "\":" + SXC::Web::Number(nowFirst);
+
+                if (newer) {
+                    const uint32_t count = fields[f].values ? fields[f].values : 1;
+                    nowAll += std::string(nowAll.empty() ? "" : ",") + "\"" + std::to_string(id) + "\":[";
+                    ownAll += std::string(ownAll.empty() ? "" : ",") + "\"" + std::to_string(id) + "\":[";
+
+                    for (uint32_t k = 0; k < count; k++) {
+                        nowAll += (k ? "," : "") + SXC::Web::Number(nv[k]);
+                        ownAll += (k ? "," : "") + SXC::Web::Number(ov[k]);
+                    }
+
+                    nowAll += "]";
+                    ownAll += "]";
+                }
             }
 
             out += "},\"own\":{";
 
             for (uint32_t f = 0; f < fieldCount; f++) {
+                float ov[4];
+                SXC::ParticleOverrides::OwnValues(model, i, fields[f].id, ov);
                 out += f ? "," : "";
-                out += "\"" + std::to_string(fields[f].id) + "\":" + SXC::Web::Number(OwnValue(e, fields[f].id));
+                out += "\"" + std::to_string(fields[f].id) + "\":" + SXC::Web::Number(ov[0]);
             }
+
+            out += "},\"nowAll\":{" + nowAll + "},\"ownAll\":{" + ownAll;
 
             // The inputs where the emitter is (the wind differs by spot). Liquid inputs unfiltered: the page applies a
             // curve's filter to them by the place's category.

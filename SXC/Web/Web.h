@@ -39,4 +39,14 @@ namespace SXC::Web {
 
     // The overlay's Client -> Web panel.
     void DrawPanel(void*);
+
+    // A page's address with the token; `page` is a file in the pages folder ("particles.html"), null for the index.
+    std::string PageUrl(const char* page);
+
+    // For a panel whose tool has a web page (kb: tools-overlay, "ImGui panel and web page"): one line at the top -
+    // "<what> on the web page" with Open and Copy address, or, with the server off, a button that starts it.
+    void DrawPageLink(const char* page, const char* what);
+
+    // The sidebar's Web block: the server on or off, and the index page's Open and Copy.
+    void DrawSidebar();
 }

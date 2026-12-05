@@ -4120,6 +4120,15 @@ bool CMap::LocateViewerMapObjs(C3Vector& start, C3Vector& end, float dist, CMapO
                 continue;
             }
 
+            // SXC: an interior group counts only with the camera inside its bounding box. Stock takes the first face
+            // straight below the camera at any height (so does 4.3.4's CWorldMap::LocateViewerMapObjDef): through a gap
+            // in an exterior roof, the camera far above counted as inside the interior group below and the world was
+            // culled to that group's portals (Seyri, 2026-12-05: NightElfOutpost_b in Silithus). An interior group's
+            // walls and ceiling enclose its rooms, so a camera outside the box can't be in one.
+            if (!(group->m_flags & 0x8) && !mapObj->GetGroupInfo(defGroup->m_groupNum)->m_boundingBox.ContainsPoint(localStart)) {
+                continue;
+            }
+
             C3Segment seg;
             seg.b = localStart;
             seg.t = localEnd;
@@ -4145,7 +4154,9 @@ bool CMap::LocateViewerMapObjs(C3Vector& start, C3Vector& end, float dist, CMapO
         seg.t = localEnd;
         uint32_t portalGroups[2];
 
-        if (mapObj->VectorIntersectPortal(seg, &portalT, portalGroups, 0) && portalT - dists[slot] < 0.000099999997f) {
+        // SXC: a portal below decides the same way - its interior side only with the camera inside that group's box.
+        if (mapObj->VectorIntersectPortal(seg, &portalT, portalGroups, 0) && portalT - dists[slot] < 0.000099999997f
+            && ((mapObj->GetGroupInfo(portalGroups[0])->m_flags & 0x8) || mapObj->GetGroupInfo(portalGroups[0])->m_boundingBox.ContainsPoint(localStart))) {
             exterior = (mapObj->GetGroupInfo(portalGroups[0])->m_flags >> 3) & 1;
             dists[slot] = portalT;
             outDefs[slot] = mapObjDef;

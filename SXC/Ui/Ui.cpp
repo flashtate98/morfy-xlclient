@@ -289,6 +289,8 @@ namespace {
             }
 
             ImGui::Separator();
+            SXC::Web::DrawSidebar();   // every view's web page is a click away
+            ImGui::Separator();
             SettingCheckbox("Quick strip", GetOptions().showQuick);
 
             ImGui::SetCursorPosY(ImGui::GetWindowHeight() - ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y);

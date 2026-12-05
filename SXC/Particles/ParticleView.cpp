@@ -848,6 +848,7 @@ namespace SXC::ParticleView {
     }
 
     void DrawPanel(void*) {
+        SXC::Web::DrawPageLink("particles.html", "Curves, roles and the full editor");
         DrawBody();
     }
 }

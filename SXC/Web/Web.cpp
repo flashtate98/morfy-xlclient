@@ -630,8 +630,12 @@ namespace {
         s_eventCv.notify_all();
     }
 
-    std::string Url() {
-        return "http://127.0.0.1:" + std::to_string(s_server ? s_port : Port().Get()) + "/?token=" + Token().Get();
+    std::string Url(const char* page = nullptr) {
+        return "http://127.0.0.1:" + std::to_string(s_server ? s_port : Port().Get()) + "/" + (page ? page : "") + "?token=" + Token().Get();
+    }
+
+    void OpenUrl(const std::string& url) {
+        ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 
     std::string PlayerReadout(const std::string&) {
@@ -769,7 +773,7 @@ namespace SXC::Web {
             ImGui::TextDisabled("%s", url.c_str());
 
             if (ImGui::Button("Open in the browser")) {
-                ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                OpenUrl(url);
             }
 
             ImGui::SameLine();
@@ -786,5 +790,75 @@ namespace SXC::Web {
         if (!s_error.empty()) {
             ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", s_error.c_str());
         }
+    }
+
+    std::string PageUrl(const char* page) {
+        return Url(page);
+    }
+
+    void DrawPageLink(const char* page, const char* what) {
+        ImGui::PushID(page ? page : "index");
+        ImGui::TextDisabled("%s on the web page", what ? what : "More");
+        ImGui::SameLine();
+
+        if (!Enabled().Get()) {
+            if (ImGui::SmallButton("Start the web tools")) {
+                Enabled().Set(true);
+            }
+
+            SXC::Ui::ItemTooltip("Turns on the web tools' server (Settings > Web); then the page opens from here.");
+        } else if (!s_server) {
+            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", s_error.empty() ? "starting..." : "server failed: Client -> Web");
+        } else {
+            const std::string url = Url(page);
+
+            if (ImGui::SmallButton("Open")) {
+                OpenUrl(url);
+            }
+
+            ImGui::SameLine();
+
+            if (ImGui::SmallButton("Copy address")) {
+                ImGui::SetClipboardText(url.c_str());
+            }
+
+            SXC::Ui::ItemTooltip("The address holds the token: pages without it are refused. Keep it to yourself.");
+        }
+
+        ImGui::Separator();
+        ImGui::PopID();
+    }
+
+    void DrawSidebar() {
+        ImGui::PushID("SxcWebSidebar");
+        bool on = Enabled().Get();
+
+        if (ImGui::Checkbox("Web tools", &on)) {
+            Enabled().Set(on);
+        }
+
+        SXC::Ui::ItemTooltip("The tool pages in a browser beside the game (Client -> Web for details; Settings > Web for the port and folder).");
+
+        if (s_server) {
+            const std::string url = Url();
+            const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+
+            if (ImGui::Button("Open", ImVec2(half, 0.0f))) {
+                OpenUrl(url);
+            }
+
+            ImGui::SameLine();
+
+            if (ImGui::Button("Copy", ImVec2(half, 0.0f))) {
+                ImGui::SetClipboardText(url.c_str());
+            }
+
+            SXC::Ui::ItemTooltip("Copies the address with its token.");
+        } else if (on && !s_error.empty()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "failed");
+            SXC::Ui::ItemTooltip("%s", s_error.c_str());
+        }
+
+        ImGui::PopID();
     }
 }

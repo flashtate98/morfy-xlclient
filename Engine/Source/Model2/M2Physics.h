@@ -46,6 +46,9 @@ struct Body {
     // bits 0..13 the body this one hangs off (BDY3 at 0x28, BDY4 at 0x2C).
     float gravityScale = 1.0f, inertiaScale = 1.0f, linearDamping = 0.0f, angularDamping = 0.0f, followFactor = 0.9f;
     uint16_t attachment = 0;
+    // Ours (the physics editor, kb: physics-editor): write the simulated pose into the bone though the file doesn't flag it
+    // 0x400 - an old model's bone the editor gave a body.
+    bool sxcWrite = false;
 };
 
 struct Shape {
@@ -84,11 +87,15 @@ struct Shoulder {
     float motorTorque = 0.0f; uint32_t motorMode = 0;   // the 116-byte record on
     float motorHz = 0.0f, motorDamping = 0.0f;          // SHJ2
     bool motorSpring = false;                           // SHJ2: motorHz / motorDamping are the file's
+    // Ours (the physics editor): the position motor pulls towards the pose the animation gives the two bones this frame
+    // instead of the rest pose - a baked sway shows through, softened, pushed by wind and units.
+    bool sxcAnimationTarget = false;
 };
 struct Revolute {
     Frame a, b;
     float lower = 0.0f, upper = 0.0f, motorTorque = 0.0f; uint32_t motorMode = 0;
     float motorHz = 0.0f, motorDamping = 0.0f; bool motorSpring = false;    // REV2
+    bool sxcAnimationTarget = false;   // ours, as the shoulder's
 };
 struct Prismatic {
     Frame a, b;
@@ -118,6 +125,10 @@ struct Data {
     std::vector<Prismatic> prismatics;
     std::vector<Distance> distances;
     std::string chunks;             // the chunk tags in file order, for the log
+    // Ours: the physics editor's data - solved with the passes of retail's own-world type (PHYT 4) while keeping PHYT 0's
+    // rules (units push it): editor chains link pieces of very different weight, which 2 passes leave stretching and
+    // jittering.
+    bool sxcEditor = false;
 };
 
 // Read a .phys (PFDC's payload is one). False with a reason when it is malformed.

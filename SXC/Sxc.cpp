@@ -5,6 +5,8 @@
 #include "SXC/Data/Data.h"
 #include "SXC/Particles/ParticleOverrides.h"
 #include "SXC/Particles/ParticleView.h"
+#include "SXC/Physics/PhysicsEditView.h"
+#include "SXC/Physics/PhysicsEdits.h"
 #include "SXC/Settings/Settings.h"
 #include "SXC/Terrain/TextureParams.h"
 #include "SXC/Water/Medium.h"
@@ -21,6 +23,7 @@ namespace {
         SXC::Settings::Tick();
         SXC::Data::Tick();
         SXC::Web::Tick();   // the web tools' server: requests answered here, on the main thread
+        SXC::PhysicsEdits::Tick();   // an edit of the physics editor's tables rebuilds the models it names
         return 1;
     }
 }
@@ -42,6 +45,8 @@ namespace SXC {
         Curves::Register();              // the Curves and CurveKeys tables (values from the world; world-conditions)
         ParticleOverrides::Register();   // the ParticleOverrides, ParticleRoles, ParticleEmitterRoles tables (the particle editor)
         ParticleView::Register();        // its web page's readouts and commands
+        PhysicsEdits::Register();        // the PhysicsBodies and PhysicsJoints tables (the physics editor)
+        PhysicsEditView::Register();     // its web page's readouts and commands
         Data::Start();
         EventRegister(EVENT_ID_IDLE, Idle);
     }

@@ -1,0 +1,537 @@
+// The physics editor's page (kb: physics-editor, web-tools): the models near the player, a model's bones, its bodies and
+// joints (PhysicsBodies, PhysicsJoints) with their fields. "+ body" asks the client to fit a body to a bone and join it to
+// the bone's parent; everything else is the generic table API.
+//
+// Rendering as on the particle page (kb: web-tools, Lessons): a section is built when its data changes, never while an input
+// in it has the focus; live text is updated in place.
+'use strict';
+
+const TABLES = ['PhysicsBodies', 'PhysicsJoints'];
+const T = {};
+let models = [];
+let inWorld = false;
+let selModel = '';
+let model = null;          // the readout of the selected model (bones)
+let selBone = -1;
+let selBody = 0;           // a PhysicsBodies row id
+let lastTable = 'PhysicsBodies';
+let message = '';
+let selectedAt = 0;
+
+const $ = (id) => document.getElementById(id);
+
+function el(tag, props, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === 'key') e.dataset.key = v;
+    else if (k === 'style') e.style.cssText = v;
+    else if (k.includes('-')) e.setAttribute(k, v);
+    else e[k] = v;
+  }
+  e.append(...children.filter((c) => c !== null && c !== undefined && c !== false));
+  return e;
+}
+
+function fmt(v) { return v === undefined || v === null || !isFinite(v) ? '-' : (Math.round(v * 100) / 100).toFixed(2); }
+function modelKey(path) { let k = (path || '').toLowerCase().replace(/\//g, '\\'); if (k.endsWith('.mdx')) k = k.slice(0, -4) + '.m2'; return k; }
+function rows(name) { return T[name] ? T[name].rows : []; }
+
+// --- sections ------------------------------------------------------------------------------------------------------------
+
+const live = { left: [], middle: [], right: [] };
+const dirty = new Set();
+const builders = {};
+
+function busy(id) {
+  const a = document.activeElement;
+  return !!a && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA') && $(id).contains(a);
+}
+
+function render(id) {
+  if (busy(id)) { dirty.add(id); return; }
+  dirty.delete(id);
+  live[id] = [];
+  $(id).replaceChildren(...builders[id]());
+  for (const f of live[id]) f();
+}
+
+function renderAll() { for (const id of Object.keys(builders)) render(id); renderSaveBar(); }
+function liveText(section, node, fn) { live[section].push(() => { const t = fn(); if (node.textContent !== t) node.textContent = t; }); return node; }
+function updateLive(id) { for (const f of live[id]) f(); }
+
+document.addEventListener('focusout', () => setTimeout(() => { for (const id of [...dirty]) render(id); }, 0));
+document.addEventListener('change', (e) => { if (e.target.tagName === 'SELECT') e.target.blur(); }, true);
+
+// --- tables --------------------------------------------------------------------------------------------------------------
+
+async function loadTable(name) {
+  const d = await sxc.get('/api/table', { name });
+  d.rows = d.rows.map((r) => { const o = {}; d.fields.forEach((f, i) => { o[f.name] = r[i]; }); o.id = r[0]; return o; });
+  T[name] = { ...(T[name] || {}), ...d };
+}
+
+function setLocal(name, id, field, value, element) {
+  const row = rows(name).find((r) => r.id === id);
+  if (!row) return;
+  const v = typeof row[field] === 'string' ? value : Number(value);
+  if (Array.isArray(row[field])) row[field][element || 0] = v; else row[field] = v;
+}
+
+function set(name, id, field, value, element) {
+  lastTable = name;
+  setLocal(name, id, field, value, element);
+  return sxc.post('/api/table/set', { name, id, field, element: element || 0, value }).catch(fail);
+}
+
+const throttles = new Map();
+function setThrottled(name, id, field, value, element) {
+  const key = name + '/' + id + '/' + field + '/' + (element || 0);
+  if (!throttles.has(key)) throttles.set(key, sxc.throttle((v) => set(name, id, field, v, element), 33));
+  setLocal(name, id, field, value, element);
+  throttles.get(key)(value);
+}
+
+async function removeRow(name, id) {
+  lastTable = name;
+  await sxc.post('/api/table/remove', { name, id }).catch(fail);
+}
+
+function fail(e) { message = e.message; renderSaveBar(); }
+
+// --- what belongs to what ---------------------------------------------------------------------------------------------------
+
+function selInfo() { return models.find((m) => m.id === selModel); }
+function selKey() { return model && !model.error ? model.key : (selInfo() || {}).key || ''; }
+function bodiesOf(key) { return rows('PhysicsBodies').filter((r) => modelKey(r.Model) === key); }
+function jointsOf(key) { return rows('PhysicsJoints').filter((r) => modelKey(r.Model) === key); }
+function bodyOnBone(key, bone) { return bodiesOf(key).find((r) => r.Bone === bone); }
+function bodyName(id) { const b = rows('PhysicsBodies').find((r) => r.id === id); return b ? (b.Name || 'body ' + id) + ' (bone ' + b.Bone + ')' : '#' + id; }
+
+// --- a row's fields as a form, from the table's schema ------------------------------------------------------------------
+
+// opts: custom(fieldName) -> an element in place of the editor; extra(fieldName) -> an element after it; unused(fieldName)
+// -> a reason when the field does nothing for this row (dimmed and locked).
+function form(name, row, skip, section, opts) {
+  const t = T[name];
+  const o = opts || {};
+  const box = el('div', { className: 'form' });
+  let group = '';
+  for (const f of t.fields) {
+    if (f.hidden || skip.includes(f.name)) continue;
+    if (f.group && f.group !== group) { group = f.group; box.append(el('div', { className: 'group', textContent: group })); }
+    const why = o.unused ? o.unused(f.name) : '';
+    const custom = o.custom ? o.custom(f.name) : null;
+    const input = custom || editor(name, row, f, section);
+    if (why) { input.querySelectorAll ? input.querySelectorAll('input,select').forEach((x) => { x.disabled = true; }) : null; if (input.tagName === 'INPUT' || input.tagName === 'SELECT') input.disabled = true; }
+    const cell = el('span', { className: 'row', style: why ? 'opacity:0.35' : '', title: why || '' }, input, o.extra ? o.extra(f.name) : null);
+    box.append(el('span', { textContent: f.label || f.name, title: (why ? why + '\n' : '') + (f.tooltip || ''), style: why ? 'opacity:0.35' : '' }), cell);
+  }
+  return box;
+}
+
+// Which joint fields each joint type uses (the rest are dimmed).
+const JOINT_USES = {
+  0: ['Axis', 'Limits', 'Cone', 'Motor', 'Target'],   // shoulder
+  1: ['Axis', 'Limits', 'Motor', 'Target'],           // hinge
+  2: ['Spring'],                                      // weld
+  3: []                                               // ball
+};
+const JOINT_ALWAYS = ['BodyA', 'Type', 'Anchor', 'Flags', 'Comment'];
+const JOINT_NAMES = { 0: 'shoulder', 1: 'hinge', 2: 'weld', 3: 'ball' };
+const TYPE_HELP = {
+  0: 'Shoulder: a ball in a socket. The piece may tilt away from where it rests by up to Cone degrees in any direction, and turn around its own axis (Axis) by Limits degrees. A hanging lamp, a chain link.',
+  1: 'Hinge: turns around one pin only, like a door. Axis is the pin\'s direction (0,0,1: a pin standing up, it turns sideways; 1,0,0: a pin along x, it swings forward and back). Limits: how far each way. A lid, a sign on two rings.',
+  2: 'Weld: held in place, as if welded - but Spring makes it springy: 0 Hz is rigid, a few Hz wobbles back (an antenna, a feather). Axis and limits do nothing.',
+  3: 'Ball: a ball in a socket with no limits at all - it may turn any way. A rope link. Axis and limits do nothing.'
+};
+let showLimits = false;
+
+// --- mass: density x the shape's volume ---------------------------------------------------------------------------------
+
+let showMass = false;
+function volumeOf(b) {
+  const r = Math.max(0.005, b.Radius || 0);
+  if (b.Shape === 1) return 4 / 3 * Math.PI * r ** 3;
+  if (b.Shape === 2) return 8 * Math.max(0.005, Math.abs(b.B[0])) * Math.max(0.005, Math.abs(b.B[1])) * Math.max(0.005, Math.abs(b.B[2]));
+  const len = Math.hypot(b.B[0] - b.A[0], b.B[1] - b.A[1], b.B[2] - b.A[2]);
+  return Math.PI * r * r * len + 4 / 3 * Math.PI * r ** 3;
+}
+function massOf(b) { return (b.Density > 0 ? b.Density : 1000) * volumeOf(b); }
+
+// --- what a body hangs from ----------------------------------------------------------------------------------------------
+
+// The highest and lowest point of a body's shape, in model space (a capsule's ends out to its surface, a sphere's or a
+// box's top and bottom); null without the bone's pivot.
+function bodyEnds(b) {
+  const pivot = pivotOf(b.Bone);
+  if (!pivot) return null;
+  const at = (v) => [pivot[0] + v[0], pivot[1] + v[1], pivot[2] + v[2]];
+  const r = Math.max(0.005, b.Radius || 0);
+  if (b.Shape === 1) { const c = at(b.A); return { top: [c[0], c[1], c[2] + r], bottom: [c[0], c[1], c[2] - r] }; }
+  if (b.Shape === 2) { const c = at(b.A); const h = Math.abs(b.B[2]); return { top: [c[0], c[1], c[2] + h], bottom: [c[0], c[1], c[2] - h] }; }
+  let hi = at(b.A), lo = at(b.B);
+  if (hi[2] < lo[2]) [hi, lo] = [lo, hi];
+  const d = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+  const l = Math.hypot(d[0], d[1], d[2]);
+  const u = l > 1e-6 ? d.map((x) => x / l) : [0, 0, 1];
+  return { top: hi.map((x, k) => x + u[k] * r), bottom: lo.map((x, k) => x - u[k] * r) };
+}
+
+function pivotOf(bone) { const b = model && !model.error ? model.bones.find((x) => x.index === bone) : null; return b ? b.pivot : null; }
+function jointOf(bodyId) { return jointsOf(selKey()).find((j) => j.BodyB === bodyId); }
+function hangsFromText(j) {
+  if (!j) return 'nothing';
+  if (j.BodyA) return bodyName(j.BodyA);
+  if (j.HangBone) return 'bone ' + (j.HangBone - 1) + ' (follows it)';
+  return 'its bone\'s parent (follows it)';
+}
+
+function editor(name, row, f, section) {
+  const value = row[f.name];
+  if (f.target === 'PhysicsBodies') {
+    // A body of this model, or 0: the bone's parent.
+    const s = el('select', { title: f.tooltip || '' });
+    s.append(el('option', { value: 0, textContent: f.name === 'BodyA' ? '0: the bone\'s parent (follows it)' : '-' }));
+    for (const b of bodiesOf(modelKey(row.Model))) s.append(el('option', { value: b.id, textContent: bodyName(b.id) }));
+    s.value = value;
+    s.onchange = () => set(name, row.id, f.name, s.value);
+    return s;
+  }
+  if (f.type === 'enum') {
+    const s = el('select', { title: f.tooltip || '' });
+    s.append(...f.values.map((o) => el('option', { value: o.value, textContent: o.name })));
+    s.value = value;
+    s.onchange = () => set(name, row.id, f.name, s.value);
+    return s;
+  }
+  if (f.type === 'flags') {
+    const box = el('span', { className: 'row' });
+    for (const b of f.bits) {
+      const c = el('input', { type: 'checkbox', checked: ((value >>> 0) & b.value) !== 0 });
+      c.onchange = () => set(name, row.id, f.name, c.checked ? ((row[f.name] | b.value) >>> 0) : ((row[f.name] & ~b.value) >>> 0));
+      box.append(el('label', {}, c, ' ' + b.name));
+    }
+    return box;
+  }
+  if (f.type === 'string' || f.type === 'text' || f.type === 'path') {
+    const i = el('input', { type: 'text', value: value || '', title: f.tooltip || '' });
+    i.oninput = () => setThrottled(name, row.id, f.name, i.value);
+    return i;
+  }
+  if (f.count > 1) {
+    const box = el('span', { className: 'vec' });
+    for (let k = 0; k < f.count; k++) {
+      const i = el('input', { type: 'number', step: 'any', value: fmtIn(value[k]) });
+      i.oninput = () => { if (i.value !== '' && isFinite(i.value)) setThrottled(name, row.id, f.name, i.value, k); };
+      box.append(i);
+    }
+    return box;
+  }
+  const i = el('input', { type: 'number', step: f.type === 'float' ? 'any' : '1', value: fmtIn(value), title: f.tooltip || '' });
+  i.oninput = () => { if (i.value !== '' && isFinite(i.value)) setThrottled(name, row.id, f.name, i.value); };
+  return i;
+}
+
+function fmtIn(v) { return typeof v === 'number' ? Math.round(v * 10000) / 10000 : v; }
+
+// --- the sections ------------------------------------------------------------------------------------------------------------
+
+function renderSaveBar() {
+  const changed = TABLES.filter((n) => T[n] && T[n].changes);
+  const save = el('button', { textContent: 'Save' + (changed.length ? ' (' + changed.length + ')' : ''), disabled: !changed.length, title: changed.join(', ') || 'nothing unsaved' });
+  save.onclick = async () => {
+    try { for (const n of changed) await sxc.post('/api/table/save', { name: n }); message = 'saved'; } catch (e) { message = e.message; }
+    renderSaveBar();
+  };
+  const t = T[lastTable] || {};
+  const undo = el('button', { className: 'ghost', textContent: 'Undo', disabled: !t.undo, title: 'In ' + lastTable });
+  undo.onclick = () => sxc.post('/api/table/undo', { name: lastTable }).catch(fail);
+  const redo = el('button', { className: 'ghost', textContent: 'Redo', disabled: !t.redo, title: 'In ' + lastTable });
+  redo.onclick = () => sxc.post('/api/table/redo', { name: lastTable }).catch(fail);
+  $('saveBar').replaceChildren(save, undo, redo, el('span', { className: 'muted', textContent: message }));
+}
+
+function select(modelId, bone) {
+  selModel = modelId;
+  selBone = bone;
+  selectedAt = Date.now();
+  sxc.post('/api/command', { name: 'physics.select', arg: modelId ? modelId + ':' + bone : '' }).catch(fail);
+}
+
+builders.left = () => {
+  const list = el('div', { className: 'list models phys' });
+  for (const m of models) {
+    const distance = el('span', { className: 'muted' });
+    liveText('left', distance, () => { const now = models.find((x) => x.id === m.id); return now ? fmt(now.distance) + ' yd' : 'gone'; });
+    const badge = m.physics === 'none' ? el('span') : el('span', { className: 'badge ' + m.physics, textContent: m.physics });
+    const b = el('button', { className: m.id === selModel ? 'current' : '', title: m.key },
+      el('span', { textContent: m.name }), distance, el('span', { className: 'muted', textContent: m.bones }), badge);
+    b.onclick = () => { select(m.id, -1); selBody = 0; model = null; pollModel(true); };
+    list.append(b);
+  }
+  return [el('section', { className: 'box' }, el('h2', { textContent: 'Near you' }),
+    inWorld ? (models.length ? list : el('p', { className: 'hint', textContent: 'No model within 30 yd in view.' }))
+      : el('p', { className: 'hint', textContent: 'Not in the world.' }),
+    el('p', { className: 'hint', textContent: 'Columns: distance, bones, where its physics comes from (file: retail\'s own - kept for now; editor: these rows).' }))];
+};
+
+// The bones as a tree: depth by parent, children after their parent.
+function boneOrder(bones) {
+  const children = new Map();
+  for (const b of bones) { const p = b.parent; if (!children.has(p)) children.set(p, []); children.get(p).push(b); }
+  const out = [];
+  const walk = (parent, depth) => { for (const b of children.get(parent) || []) { out.push([b, depth]); walk(b.index, depth + 1); } };
+  walk(-1, 0);
+  for (const b of bones) if (!out.some(([x]) => x === b)) out.push([b, 0]);   // anything a broken parent index left out
+  return out;
+}
+
+builders.middle = () => {
+  if (!selModel) return [el('section', { className: 'box' }, el('h2', { textContent: 'Bones' }), el('p', { className: 'hint', textContent: 'Pick a model.' }))];
+  if (!model) return [el('section', { className: 'box' }, el('h2', { textContent: 'Bones' }), el('p', { className: 'hint', textContent: 'loading…' }))];
+  if (model.error) return [el('section', { className: 'box' }, el('h2', { textContent: 'Bones' }), el('p', { className: 'hint gone', textContent: model.error }))];
+  const key = model.key;
+  const list = el('div', { className: 'bones' });
+  for (const [b, depth] of boneOrder(model.bones)) {
+    const body = bodyOnBone(key, b.index);
+    const label = '#' + b.index + (b.keyBone >= 0 ? '  key ' + b.keyBone : '');
+    const btn = el('button', { className: b.index === selBone ? 'current' : '', title: 'flags 0x' + (b.flags >>> 0).toString(16) + ', pivot ' + b.pivot.map(fmt).join(' ') },
+      el('span', { className: 'name', textContent: ' '.repeat(depth * 2) + label }),
+      b.animated ? el('span', { className: 'badge anim', textContent: 'animated' }) : el('span'),
+      el('span', { className: 'muted', textContent: b.vertices + ' verts' }),
+      body ? el('span', { className: 'badge body', textContent: 'body' }) : el('span'));
+    btn.onclick = () => { select(selModel, b.index); if (body) selBody = body.id; renderAll(); };
+    list.append(btn);
+  }
+  const bone = model.bones.find((b) => b.index === selBone);
+  const has = bone ? bodyOnBone(key, bone.index) : null;
+  const blocked = model.physics === 'file';
+  const add = el('button', { textContent: bone ? '+ body on bone #' + bone.index : '+ body (pick a bone)', disabled: !bone || !!has || blocked });
+  add.onclick = async () => {
+    try {
+      const r = await sxc.post('/api/command', { name: 'physics.add', arg: selModel + ':' + selBone });
+      if (r.error) { fail(new Error(r.error)); return; }
+      selBody = r.body;
+      message = 'body ' + r.body + ' added';
+      lastTable = 'PhysicsBodies';
+    } catch (e) { fail(e); }
+  };
+  const hints = [];
+  if (bone) hints.push('Bone ' + bone.index + (bone.parent >= 0 ? ' (under bone ' + bone.parent + ')' : ' (the root)') + ': pivot ' + bone.pivot.map(fmt).join(', ') + ' (yd, model axes).');
+  if (blocked) hints.push('This model has physics of its own (a retail file): the editor leaves it alone for now.');
+  if (bone && !bone.vertices) hints.push('Nothing is skinned mostly to this bone: a body here moves only the bones below it. A part that hangs without a bone of its own waits for the bone adder.');
+  if (bone && bone.animated) hints.push('This bone has its own animation: the new joint springs back to it.');
+  return [el('section', { className: 'box' }, el('h2', { textContent: 'Bones of ' + model.name }), list,
+    el('div', { className: 'row' }, add),
+    ...hints.map((h) => el('p', { className: 'hint', textContent: h })),
+    el('p', { className: 'hint', textContent: 'The selected bone is marked in the world (yellow), the bodies drawn as lines: simulated orange, following blue.' }))];
+};
+
+// The bodies as a tree of who hangs from whom: roots hang from a bone (or nothing), each body under the body it hangs from.
+function bodyTree(bodies) {
+  const key = selKey();
+  const parentOf = (b) => { const j = jointsOf(key).find((x) => x.BodyB === b.id); return j && j.BodyA && bodies.some((x) => x.id === j.BodyA) ? j.BodyA : 0; };
+  const out = [];
+  const seen = new Set();
+  const walk = (parent, depth) => {
+    for (const b of bodies) {
+      if (seen.has(b.id) || parentOf(b) !== parent) continue;
+      seen.add(b.id);
+      out.push([b, depth]);
+      walk(b.id, depth + 1);
+    }
+  };
+  walk(0, 0);
+  for (const b of bodies) if (!seen.has(b.id)) out.push([b, 0]);   // a loop of joints
+  return out;
+}
+
+builders.right = () => {
+  const key = selKey();
+  if (!key) return [];
+  const bodies = bodiesOf(key);
+  const parts = [];
+  const list = el('div', { className: 'list' });
+  for (const [b, depth] of bodyTree(bodies)) {
+    const j = jointOf(b.id);
+    const from = depth === 0 ? el('span', { className: 'muted', textContent: '← ' + hangsFromText(j) }) : el('span');
+    const btn = el('button', { className: b.id === selBody ? 'current' : '', style: 'grid-template-columns: 1fr 1fr 64px 70px' },
+      el('span', { textContent: ' '.repeat(depth * 3) + (depth ? '└ ' : '') + (b.Name || 'body ' + b.id) }), from,
+      el('span', { className: 'muted', textContent: 'bone ' + b.Bone }),
+      el('span', { className: 'muted', textContent: b.Type === 1 ? (j ? JOINT_NAMES[j.Type] : 'loose') : 'follows' }));
+    btn.onclick = () => { selBody = b.id; select(selModel, b.Bone); renderAll(); };
+    list.append(btn);
+  }
+  const massToggle = el('label', {}, el('input', { type: 'checkbox', checked: showMass, onchange: (e) => { showMass = e.target.checked; render('right'); } }), ' mass instead of density');
+  const limitsToggle = el('label', {}, el('input', { type: 'checkbox', checked: showLimits, onchange: (e) => { showLimits = e.target.checked; sxc.post('/api/command', { name: 'physics.show', arg: 'limits=' + (showLimits ? 1 : 0) }).catch(fail); } }), ' draw the limits in the world');
+  parts.push(el('section', { className: 'box' }, el('h2', { textContent: 'Bodies (who hangs from whom)' }),
+    bodies.length ? list : el('p', { className: 'hint', textContent: 'None yet: pick a bone and add one.' }),
+    el('div', { className: 'row' }, massToggle, limitsToggle),
+    el('p', { className: 'hint', textContent: 'In the world: each joint\'s anchor is a yellow dot (the point it turns around), a grey line to what it hangs from, an orange one to the hanging body; red when the two ends of a joint have come apart.' })));
+
+  const body = bodies.find((b) => b.id === selBody);
+  if (body) {
+    const refit = el('button', { className: 'ghost', textContent: 'Fit to the bone again', title: 'A capsule along the vertices skinned to the bone' });
+    refit.onclick = async () => {
+      const r = await sxc.post('/api/command', { name: 'physics.refit', arg: selModel + ':' + body.id }).catch(fail);
+      if (r && r.error) fail(new Error(r.error));
+    };
+    const del = el('button', { className: 'ghost', textContent: 'Delete body', title: 'And the joints that name it' });
+    del.onclick = async () => {
+      for (const j of jointsOf(key).filter((j) => j.BodyA === body.id || j.BodyB === body.id)) await removeRow('PhysicsJoints', j.id);
+      await removeRow('PhysicsBodies', body.id);
+      selBody = 0;
+    };
+    // Density, or mass (density x the shape's volume) - the same field underneath.
+    const bodyOpts = {
+      custom: (n) => {
+        if (n !== 'Density' || !showMass) return null;
+        const i = el('input', { type: 'number', step: 'any', value: Math.round(massOf(body) * 100) / 100, title: 'Mass: written as density = mass / the shape\'s volume' });
+        i.oninput = () => { if (i.value !== '' && isFinite(i.value) && i.value > 0) setThrottled('PhysicsBodies', body.id, 'Density', i.value / volumeOf(body)); };
+        return i;
+      },
+      extra: (n) => n === 'Density' ? liveText('right', el('span', { className: 'muted' }), () => showMass ? 'density ' + fmt(body.Density) : '= mass ' + fmt(massOf(body))) : null
+    };
+    parts.push(el('section', { className: 'box' }, el('h2', { textContent: 'Body: ' + bodyName(body.id) }),
+      form('PhysicsBodies', body, ['ID', 'Model'], 'right', bodyOpts), el('div', { className: 'row' }, refit, del)));
+
+    for (const j of jointsOf(key).filter((j) => j.BodyB === body.id)) {
+      const delJ = el('button', { className: 'ghost', textContent: 'Delete joint' });
+      delJ.onclick = () => removeRow('PhysicsJoints', j.id);
+      const uses = JOINT_USES[j.Type] || [];
+      const jointOpts = {
+        unused: (n) => JOINT_ALWAYS.includes(n) || uses.includes(n) ? '' : 'Not used by a ' + (JOINT_NAMES[j.Type] || 'joint of this type'),
+        // What it hangs from: a body of this model, a bone that only follows its animation, or the bone's parent.
+        custom: (n) => {
+          if (n !== 'BodyA') return null;
+          const s = el('select', { title: 'What this body hangs from' });
+          s.append(el('option', { value: 'p', textContent: 'its bone\'s parent (follows it)' }));
+          for (const b of bodies) if (b.id !== body.id) s.append(el('option', { value: 'b' + b.id, textContent: 'body: ' + bodyName(b.id) }));
+          for (const bone of (model && !model.error ? model.bones : [])) s.append(el('option', { value: 'n' + bone.index, textContent: 'bone ' + bone.index + ' (follows it)' }));
+          s.value = j.BodyA ? 'b' + j.BodyA : j.HangBone ? 'n' + (j.HangBone - 1) : 'p';
+          s.onchange = async () => {
+            const v = s.value;
+            if (v[0] === 'b') { await set('PhysicsJoints', j.id, 'BodyA', v.slice(1)); await set('PhysicsJoints', j.id, 'HangBone', 0); }
+            else { await set('PhysicsJoints', j.id, 'BodyA', 0); await set('PhysicsJoints', j.id, 'HangBone', v[0] === 'n' ? Number(v.slice(1)) + 1 : 0); }
+          };
+          return s;
+        },
+        // The anchor at a bone's pivot, without subtracting pivots by hand.
+        extra: (n) => {
+          if (n !== 'Anchor' || !model || model.error) return null;
+          const own = pivotOf(body.Bone);
+          if (!own) return null;
+          // Points in model space: each bone's pivot, and the top and bottom of each body's shape.
+          const points = new Map();
+          const s = el('select', { title: 'Put the anchor (the point it turns around) at a bone\'s pivot, or at the top or bottom of a body' });
+          s.append(el('option', { value: '', textContent: 'hinge at…' }));
+          const bonesGroup = el('optgroup', { label: 'a bone\'s pivot' });
+          for (const bone of model.bones) {
+            points.set('p' + bone.index, bone.pivot);
+            bonesGroup.append(el('option', { value: 'p' + bone.index, textContent: 'bone ' + bone.index + ' (' + bone.pivot.map(fmt).join(' ') + ')' }));
+          }
+          const endsGroup = el('optgroup', { label: 'the top or bottom of a body' });
+          for (const b of bodies) {
+            const ends = bodyEnds(b);
+            if (!ends) continue;
+            points.set('t' + b.id, ends.top);
+            points.set('b' + b.id, ends.bottom);
+            endsGroup.append(el('option', { value: 't' + b.id, textContent: 'top of ' + bodyName(b.id) + ' (' + ends.top.map(fmt).join(' ') + ')' }),
+              el('option', { value: 'b' + b.id, textContent: 'bottom of ' + bodyName(b.id) + ' (' + ends.bottom.map(fmt).join(' ') + ')' }));
+          }
+          s.append(endsGroup, bonesGroup);
+          s.onchange = async () => {
+            const p = points.get(s.value);
+            if (!p) return;
+            for (let k = 0; k < 3; k++) await set('PhysicsJoints', j.id, 'Anchor', p[k] - own[k], k);
+            render('right');
+          };
+          return s;
+        }
+      };
+      // Pieces of very different weight make a chain stretch and shake.
+      const hangsFrom = j.BodyA ? bodies.find((b) => b.id === j.BodyA) : null;
+      let warning = null;
+      if (hangsFrom && hangsFrom.Type === 1) {
+        const ratio = Math.max(massOf(body), massOf(hangsFrom)) / Math.max(1e-6, Math.min(massOf(body), massOf(hangsFrom)));
+        if (ratio > 5) warning = el('p', { className: 'hint gone', textContent: 'The two pieces weigh ' + fmt(massOf(hangsFrom)) + ' and ' + fmt(massOf(body)) + ' (1:' + Math.round(ratio) + '): above about 1:5 a chain stretches and shakes. Bring their masses closer.' });
+      }
+      parts.push(el('section', { className: 'box' }, el('h2', { textContent: 'Joint: ' + bodyName(body.id) + ' hangs from ' + hangsFromText(j) }),
+        form('PhysicsJoints', j, ['ID', 'Model', 'BodyB', 'HangBone'], 'right', jointOpts), warning, el('div', { className: 'row' }, delJ),
+        el('p', { className: 'hint', textContent: TYPE_HELP[j.Type] || '' })));
+    }
+    if (!jointsOf(key).some((j) => j.BodyB === body.id) && body.Type === 1) {
+      parts.push(el('p', { className: 'hint gone', textContent: 'This simulated body hangs off nothing: it falls but is never written to its bone. Add it again, or add a joint in the tables.' }));
+    }
+  }
+  return parts;
+};
+
+// --- live ------------------------------------------------------------------------------------------------------------------
+
+let modelIds = '';
+async function pollModels() {
+  try {
+    const r = await sxc.get('/api/readout', { name: 'physics.models', arg: 30 });
+    inWorld = r.inWorld;
+    models = r.models;
+    const ids = (inWorld ? '1' : '0') + models.map((m) => m.id + m.physics).join(',');
+    if (ids !== modelIds) { modelIds = ids; render('left'); } else updateLive('left');
+  } catch (e) { /* the link shows it */ }
+}
+
+let modelShape = '';
+async function pollModel(force) {
+  if (!selModel) return;
+  try { model = await sxc.get('/api/readout', { name: 'physics.model', arg: selModel }); } catch (e) { model = { error: e.message }; }
+  const shape = selModel + ':' + (model.error ? 'gone' : model.bones.length + model.physics);
+  if (force || shape !== modelShape) { modelShape = shape; renderAll(); }
+}
+
+let loading = false, again = [];
+async function reloadTables(names) {
+  if (loading) { again.push(...names); return; }
+  loading = true;
+  try { for (const n of new Set(names)) await loadTable(n); } catch (e) { message = e.message; }
+  loading = false;
+  renderAll();
+  if (again.length) { const next = again; again = []; reloadTables(next); }
+}
+
+sxc.onTables((state) => {
+  const changed = [];
+  for (const n of TABLES) {
+    const s = state[n];
+    if (!s) continue;
+    if (!T[n] || T[n].generation !== s.generation) changed.push(n);
+    if (T[n]) Object.assign(T[n], { changes: s.changes, undo: s.undo, redo: s.redo });
+  }
+  if (changed.length) reloadTables(changed); else renderSaveBar();
+});
+
+sxc.onLink((up) => {
+  $('link').textContent = up ? 'live' : 'no client (retrying)';
+  $('link').className = 'status ' + (up ? 'on' : 'off');
+});
+
+async function pollPlayer() {
+  try {
+    const p = await sxc.get('/api/readout', { name: 'player' });
+    $('player').textContent = p.inWorld ? p.zone + (p.subzone ? ' · ' + p.subzone : '') : 'not in the world';
+  } catch (e) { $('player').textContent = ''; }
+}
+
+window.addEventListener('pagehide', () => {
+  navigator.sendBeacon('/api/command?token=' + encodeURIComponent(sxc.token) + '&name=physics.select&arg=');
+});
+
+(async () => {
+  try { for (const n of TABLES) await loadTable(n); } catch (e) { message = e.message; }
+  sxc.connect();
+  renderAll();
+  pollModels();
+  pollPlayer();
+  setInterval(pollModels, 1000);
+  setInterval(() => pollModel(false), 1000);
+  setInterval(pollPlayer, 2000);
+})();

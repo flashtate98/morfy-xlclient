@@ -9,6 +9,7 @@
 #include "SXC/Api/sxc_world.h"
 #include "SXC/ThirdParty/imgui/imgui.h"
 #include "SXC/Ui/Ui.h"
+#include "SXC/Web/Web.h"
 #include "SXC/World/World.h"
 #include "Engine/Source/Model2/M2Data.h"
 #include "Engine/Source/Model2/M2Model.h"
@@ -559,7 +560,9 @@ namespace {
 
 namespace SXC::PhysicsView {
     void DrawPanel(void*) {
-        ImGui::TextWrapped("Models with physics near you (retail's PFDC / PFID, or a .phys beside the model). Blue: bodies that "
+        SXC::Web::DrawPageLink("physics.html", "Bodies and joints for any model (the physics editor)");
+        ImGui::TextWrapped("Models with physics near you (retail's PFDC / PFID, a .phys beside the model, or the physics editor's "
+            "rows). Blue: bodies that "
             "follow their bone; orange: simulated bodies; yellow: joints, red where a joint's two ends lie apart.");
         DrawSimulation();
         ImGui::Checkbox("draw in the world", &g_draw);

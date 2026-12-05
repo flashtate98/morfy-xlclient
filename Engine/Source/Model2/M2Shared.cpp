@@ -28,6 +28,7 @@
 #include "Engine/Source/Tempest/CImVector.h"
 #include "Engine/Source/Os/OsMemory.h"
 #include "SXC/Log.h"  // SXC:
+#include "SXC/Physics/PhysicsEdits.h"  // SXC: kb physics-editor
 #if defined(WOWDECOMP_RETAIL_MODELS)
 #include <mutex>
 #include <string>
@@ -2127,8 +2128,9 @@ int32_t CM2Shared::Initialize() {
     }
 #endif
 
-    // Not in the original: SXC, the model's physics (see m_sxcPhysics).
+    // Not in the original: SXC, the model's physics (see m_sxcPhysics): the file's, else the physics editor's rows.
     this->SxcLoadPhysics();
+    SXC::PhysicsEdits::OnLoaded(this);
 
     return 1;
 }

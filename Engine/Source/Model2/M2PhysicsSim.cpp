@@ -150,6 +150,10 @@ struct SimJoint {
     uint16_t index = 0;
     LocalFrame fa, fb;
     bool supported = true;
+    // The physics editor's "spring to the animation": b's frame relative to a's in this frame's animated pose (identity: the
+    // rest pose), the position motor's target. Set each frame in Simulate.
+    bool animTarget = false;
+    Q anim;
 };
 
 }
@@ -236,7 +240,14 @@ C44Matrix BoneSim(const C44Matrix& toSim, const CM2Model* model, uint16_t bone) 
 
 // The pose of a body on its bone now: its centre of mass in the simulation's space, the bone's rotation and scale.
 void PoseFromBone(const C44Matrix& toSim, const CM2Model* model, const SimBody& body, V& x, Q& q, float& scale) {
-    const C44Matrix w = BoneSim(toSim, model, body.bone);
+    // A billboarded bone's matrix faces the camera; its pose before that is its parent's (a bone without keys takes its
+    // parent's matrix, then the billboard turns it) - so a body there doesn't start out turned towards the camera.
+    uint16_t source = body.bone;
+    const M2Data* bones = model->m_shared->m_data;
+    if (source < bones->m_bones.m_count && (bones->m_bones[source].m_flags & 0x78) && bones->m_bones[source].m_parentIndex < bones->m_bones.m_count) {
+        source = bones->m_bones[source].m_parentIndex;
+    }
+    const C44Matrix w = BoneSim(toSim, model, source);
     const V r0(w.a0, w.a1, w.a2), r1(w.b0, w.b1, w.b2), r2(w.c0, w.c1, w.c2);
     scale = Length(r0);
     const float inv = scale > 1e-9f ? 1.0f / scale : 1.0f;
@@ -423,7 +434,7 @@ void Build(M2PhysicsModel& s, const CM2Model* model) {
         const uint32_t p = hangsOff[i];
         if (p < n && p != i && parent[p]) {
             s.bodies[p].children.push_back(i);
-            b.written = b.bone < bones->m_bones.m_count && (bones->m_bones[b.bone].m_flags & 0x400);
+            b.written = b.bone < bones->m_bones.m_count && ((bones->m_bones[b.bone].m_flags & 0x400) || d.bodies[i].sxcWrite);
             ++s.stats.carried;
         }
         if (!b.written) ++s.stats.unwritten;
@@ -438,8 +449,8 @@ void Build(M2PhysicsModel& s, const CM2Model* model) {
         Frame pointA, pointB;
         switch (j.type) {
             case JointWeld: fa = &d.welds[j.index].a; fb = &d.welds[j.index].b; break;
-            case JointShoulder: fa = &d.shoulders[j.index].a; fb = &d.shoulders[j.index].b; break;
-            case JointRevolute: fa = &d.revolutes[j.index].a; fb = &d.revolutes[j.index].b; break;
+            case JointShoulder: fa = &d.shoulders[j.index].a; fb = &d.shoulders[j.index].b; sj.animTarget = d.shoulders[j.index].sxcAnimationTarget; break;
+            case JointRevolute: fa = &d.revolutes[j.index].a; fb = &d.revolutes[j.index].b; sj.animTarget = d.revolutes[j.index].sxcAnimationTarget; break;
             case JointSpherical:
                 std::copy(d.sphericals[j.index].anchorA, d.sphericals[j.index].anchorA + 3, pointA.origin);
                 std::copy(d.sphericals[j.index].anchorB, d.sphericals[j.index].anchorB + 3, pointB.origin);
@@ -619,7 +630,9 @@ struct MotorOf {
 
 void PositionMotor(SimBody& a, SimBody& b, const SimJoint& j, const MotorOf& m, float h, uint32_t n, const Controls& c) {
     if (m.mode != 1 || m.torque <= 0.0f || m.hz <= 0.0f) return;
-    const V phi = FrameError(a, b, j) * -1.0f;
+    // The target: b's frame on a's (the rest pose), or on a's turned by the animation's relative pose (the editor's
+    // "spring to the animation").
+    const V phi = (j.animTarget ? AxisAngle((a.q * j.fa.rotation * j.anim) * Conj(b.q * j.fb.rotation)) : FrameError(a, b, j)) * -1.0f;
     const float theta = Length(phi), w = a.invInertia + b.invInertia;
     if (theta < 1e-7f || w <= 0.0f) return;
     // XPBD's angular lambda is an impulse x h: a torque tau over the substep gives at most tau h^2, shared by the passes.
@@ -1155,7 +1168,62 @@ void Substep(M2PhysicsModel& s, float h, float t, V gravity, V wind, uint32_t pa
     DampMotors(s, h, c);
 }
 
-// The dynamic bodies' poses into their bones (view space), the bones below them carried along.
+// A bone's billboard (flags 0x78) on a matrix the simulation wrote or carried (view space), as CM2Model::AnimateMT does it:
+// the simulation gives the bone's position and - for the cylindrical ones (0x10, 0x20, 0x40: x, y or z kept) - the axis it
+// keeps; the billboard turns the rest to face the camera. A spherical one (0x8) faces the camera whole (its animated variant
+// isn't followed here). Without it a billboarded chain froze facing wherever the camera was when the physics started.
+void Billboard(C44Matrix& m, uint32_t flags, const C3Vector& p) {
+    const uint32_t billboard = flags & 0x78;
+    if (!billboard) return;
+    C3Vector& rowA = *reinterpret_cast<C3Vector*>(&m.a0);
+    C3Vector& rowB = *reinterpret_cast<C3Vector*>(&m.b0);
+    C3Vector& rowC = *reinterpret_cast<C3Vector*>(&m.c0);
+    const C3Vector scale(std::sqrt(m.a0 * m.a0 + m.a1 * m.a1 + m.a2 * m.a2), std::sqrt(m.b0 * m.b0 + m.b1 * m.b1 + m.b2 * m.b2),
+                         std::sqrt(m.c0 * m.c0 + m.c1 * m.c1 + m.c2 * m.c2));
+    const C3Vector pivot = p * m;
+    switch (billboard) {
+        case 8:
+            rowA = C3Vector(0.0f, 0.0f, -1.0f);
+            rowB = C3Vector(1.0f, 0.0f, 0.0f);
+            rowC = C3Vector(0.0f, 1.0f, 0.0f);
+            break;
+        case 16: {
+            rowA.NormalizeSafe();
+            const float x = rowA.x;
+            rowB = C3Vector(rowA.y, -x, 0.0f);
+            rowB.NormalizeSafe();
+            rowC = C3Vector(rowA.z * rowB.y - rowB.z * rowA.y, rowA.x * rowB.z - rowB.x * rowA.z, rowB.x * rowA.y - rowA.x * rowB.y);
+            break;
+        }
+        case 32: {
+            rowB.NormalizeSafe();
+            const float x = rowB.x;
+            rowA = C3Vector(-rowB.y, x, 0.0f);
+            rowA.NormalizeSafe();
+            rowC = C3Vector(rowA.z * rowB.y - rowB.z * rowA.y, rowA.x * rowB.z - rowB.x * rowA.z, rowB.x * rowA.y - rowA.x * rowB.y);
+            break;
+        }
+        case 64: {
+            rowC.NormalizeSafe();
+            const float x = rowC.x;
+            rowB = C3Vector(rowC.y, -x, 0.0f);
+            rowB.NormalizeSafe();
+            rowA = C3Vector(rowC.y * rowB.z - rowC.z * rowB.y, rowB.x * rowC.z - rowB.z * rowC.x, rowB.y * rowC.x - rowB.x * rowC.y);
+            break;
+        }
+        default:
+            return;   // more than one billboard bit: as stock, none applies
+    }
+    m.Scale(scale);
+    m.d0 = pivot.x - (m.a0 * p.x + m.b0 * p.y + m.c0 * p.z);
+    m.d1 = pivot.y - (m.a1 * p.x + m.b1 * p.y + m.c1 * p.z);
+    m.d2 = pivot.z - (m.a2 * p.x + m.b2 * p.y + m.c2 * p.z);
+    m.a3 = m.b3 = m.c3 = 0.0f;
+    m.d3 = 1.0f;
+}
+
+// The dynamic bodies' poses into their bones (view space), the bones below them carried along; billboards applied again on
+// both (the simulation's matrix carries no camera facing).
 void WriteBones(M2PhysicsModel& s, CM2Model* model) {
     const M2Data* data = model->m_shared->m_data;
     const uint32_t count = data->m_bones.m_count;
@@ -1169,6 +1237,7 @@ void WriteBones(M2PhysicsModel& s, CM2Model* model) {
         const C44Matrix world(r0.x, r0.y, r0.z, 0.0f, r1.x, r1.y, r1.z, 0.0f, r2.x, r2.y, r2.z, 0.0f, t.x, t.y, t.z, 1.0f);
         s.old[b.bone] = model->m_boneMatrices[b.bone];
         model->m_boneMatrices[b.bone] = world * fromSim;
+        Billboard(model->m_boneMatrices[b.bone], data->m_bones[b.bone].m_flags, data->m_bones[b.bone].m_pivot);
         s.changed[b.bone] = 1;
     }
     for (uint32_t i = 0; i < count; ++i) {
@@ -1176,6 +1245,7 @@ void WriteBones(M2PhysicsModel& s, CM2Model* model) {
         if (s.changed[i] || parent >= count || !s.changed[parent]) continue;
         s.old[i] = model->m_boneMatrices[i];
         model->m_boneMatrices[i] = model->m_boneMatrices[i] * s.old[parent].AffineInverse() * model->m_boneMatrices[parent];
+        Billboard(model->m_boneMatrices[i], data->m_bones[i].m_flags, data->m_bones[i].m_pivot);
         s.changed[i] = 1;
     }
 }
@@ -1281,6 +1351,15 @@ void Simulate(CM2Model* model) {
         float scale;
         PoseFromBone(s->toSim, model, b, b.toX, b.toQ, scale);
     }
+    // The editor's "spring to the animation": every bone holds this frame's animated pose now (the simulated ones are written
+    // after this), so the two bodies' poses on their bones give the motor's target.
+    for (SimJoint& j : s->joints) {
+        if (!j.animTarget || !j.supported) continue;
+        V xa, xb; Q qa, qb; float scale;
+        PoseFromBone(s->toSim, model, s->bodies[j.a], xa, qa, scale);
+        PoseFromBone(s->toSim, model, s->bodies[j.b], xb, qb, scale);
+        j.anim = Norm(Conj(qa * j.fa.rotation) * (qb * j.fb.rotation));
+    }
 
     float dt = s->started ? static_cast<int32_t>(now - s->lastTime) / 1000.0f : -1.0f;
     bool jumped = false;
@@ -1349,7 +1428,7 @@ void Simulate(CM2Model* model) {
     }
     s->stats.asleep = false;
 
-    const uint32_t passes = std::max(1u, data->phyt == 4 ? c.passesOwnWorld : c.passes);
+    const uint32_t passes = std::max(1u, (data->phyt == 4 || data->sxcEditor) ? c.passesOwnWorld : c.passes);
     s->stats.passes = passes;
 
     if (c.floors) {

@@ -6,7 +6,18 @@
 // in it has the focus; live text is updated in place.
 'use strict';
 
-const TABLES = ['PhysicsBodies', 'PhysicsJoints'];
+const TABLES = ['PhysicsBodies', 'PhysicsJoints', 'ModelBones', 'ModelBoneRules'];
+let islands = null;        // the selected model's islands (physics.islands)
+let selNewBone = 0;        // a ModelBones row id
+let newBonePick = '';      // what the next new bone takes: 'g<geoset>' or 'i<island>'
+const RULE_USES = {
+  0: ['Geoset', 'Radius', 'Falloff', 'OnlyBone'],        // submesh
+  1: ['A', 'OnlyBone'],                                  // island
+  2: ['A', 'Radius', 'Falloff', 'OnlyBone'],             // sphere
+  3: ['A', 'B', 'Radius', 'Falloff', 'OnlyBone'],        // capsule
+  4: ['A', 'B', 'Falloff', 'OnlyBone']                   // box
+};
+const RULE_NAMES = { 0: 'submesh', 1: 'island', 2: 'sphere', 3: 'capsule', 4: 'box' };
 const T = {};
 let models = [];
 let inWorld = false;
@@ -89,6 +100,17 @@ function setThrottled(name, id, field, value, element) {
   if (!throttles.has(key)) throttles.set(key, sxc.throttle((v) => set(name, id, field, v, element), 33));
   setLocal(name, id, field, value, element);
   throttles.get(key)(value);
+}
+
+// A new row with its values (one set per field and element); its id.
+async function addRow(name, values) {
+  lastTable = name;
+  const r = await sxc.post('/api/table/add', { name });
+  for (const [field, v] of Object.entries(values)) {
+    if (Array.isArray(v)) { for (let e = 0; e < v.length; e++) await sxc.post('/api/table/set', { name, id: r.id, field, element: e, value: v[e] }); }
+    else await sxc.post('/api/table/set', { name, id: r.id, field, element: 0, value: v });
+  }
+  return r.id;
 }
 
 async function removeRow(name, id) {
@@ -292,9 +314,9 @@ builders.middle = () => {
   if (model.error) return [el('section', { className: 'box' }, el('h2', { textContent: 'Bones' }), el('p', { className: 'hint gone', textContent: model.error }))];
   const key = model.key;
   const list = el('div', { className: 'bones' });
-  for (const [b, depth] of boneOrder(model.bones)) {
+  for (const [b, depth] of boneOrder(model.bones.filter((x) => !x.added || x.row))) {   // free spares left out
     const body = bodyOnBone(key, b.index);
-    const label = '#' + b.index + (b.keyBone >= 0 ? '  key ' + b.keyBone : '');
+    const label = '#' + b.index + (b.added ? (b.row ? '  ' + newBoneName(b.row) : '  spare') : '') + (b.keyBone >= 0 ? '  key ' + b.keyBone : '');
     const btn = el('button', { className: b.index === selBone ? 'current' : '', title: 'flags 0x' + (b.flags >>> 0).toString(16) + ', pivot ' + b.pivot.map(fmt).join(' ') },
       el('span', { className: 'name', textContent: ' '.repeat(depth * 2) + label }),
       b.animated ? el('span', { className: 'badge anim', textContent: 'animated' }) : el('span'),
@@ -324,8 +346,113 @@ builders.middle = () => {
   return [el('section', { className: 'box' }, el('h2', { textContent: 'Bones of ' + model.name }), list,
     el('div', { className: 'row' }, add),
     ...hints.map((h) => el('p', { className: 'hint', textContent: h })),
-    el('p', { className: 'hint', textContent: 'The selected bone is marked in the world (yellow), the bodies drawn as lines: simulated orange, following blue.' }))];
+    el('p', { className: 'hint', textContent: 'The selected bone is marked in the world (yellow) with the vertices it moves as dots (yellow: all of their weight, red: a little); the bodies drawn as lines: simulated orange, following blue.' })),
+    addedBonesBox()];
 };
+
+// --- bones added to the model (ModelBones, ModelBoneRules) ---------------------------------------------------------------
+
+function newBonesOf(key) { return rows('ModelBones').filter((r) => modelKey(r.Model) === key); }
+function rulesOf(boneId) { return rows('ModelBoneRules').filter((r) => r.Bone === boneId); }
+function newBoneName(id) { const b = rows('ModelBones').find((r) => r.id === id); return b ? (b.Name || 'new bone ' + id) : '#' + id; }
+function boneIndexOfRow(rowId) { const b = model && !model.error ? model.bones.find((x) => x.row === rowId) : null; return b ? b.index : -1; }
+
+async function newBone(name, parentBone, rule) {
+  try {
+    const id = await addRow('ModelBones', { Name: name, Model: model.path, ParentBone: parentBone, PivotMode: 0, KeyBone: -1 });
+    await addRow('ModelBoneRules', { Bone: id, Mode: 0, OnlyBone: -1, ...rule });
+    selNewBone = id;
+    lastTable = 'ModelBones';
+    message = 'new bone ' + id + ' added';
+  } catch (e) { fail(e); }
+}
+
+function addedBonesBox() {
+  const key = model.key;
+  const added = model.added || {};
+  const free = added.loaded ? added.total - added.original - added.used : 0;
+  const status = added.loaded
+    ? (added.total - added.original) + ' bone(s) added to this model: ' + added.used + ' taken, ' + free + ' spare' +
+      (added.waiting ? ' - ' + added.waiting + ' row(s) wait: no spare left, load the model again (leave the area and come back)' : '')
+    : (added.waiting ? added.waiting + ' row(s) wait for this model to load again (leave the area and come back): it loaded without spare bones.'
+      : 'This model loaded without spare bones: a new bone applies when it loads again (leave the area and come back). Models with rows, or all models (Settings > Models), load with spares.');
+
+  // A new bone: pick what it starts from (a submesh or an island), then add it. More rules refine it afterwards.
+  const source = el('select', { title: 'What the new bone takes to begin with; add or cut out more with rules afterwards' });
+  source.append(el('option', { value: '', textContent: 'pick what the new bone takes…' }));
+  const submeshes = el('optgroup', { label: 'a whole submesh (by geoset id)' });
+  for (const g of model.geosets || []) submeshes.append(el('option', { value: 'g' + g.id, textContent: 'geoset ' + g.id + ' (' + g.vertices + ' verts)' }));
+  const pieces = el('optgroup', { label: islands ? 'an island (a connected piece of mesh), biggest first' : 'islands: loading…' });
+  (islands || []).forEach((is, i) => pieces.append(el('option', { value: 'i' + i, textContent: 'island ' + i + ': ' + is.vertices + ' verts, on bone ' + is.bone + ', geoset ' + is.geoset + ', top at ' + is.top.map(fmt).join(' ') })));
+  source.append(submeshes, pieces);
+  source.value = newBonePick;
+  source.onchange = () => { newBonePick = source.value; render('middle'); };
+  const addBone = el('button', { textContent: '+ add bone', disabled: !newBonePick, title: 'A new bone taking what you picked (a row of ModelBones and its first rule)' });
+  addBone.onclick = () => {
+    const v = newBonePick;
+    if (v[0] === 'g') newBone('geoset ' + v.slice(1), 0, { Kind: 0, Geoset: Number(v.slice(1)) });
+    else if (v[0] === 'i') {
+      const is = (islands || [])[Number(v.slice(1))];
+      if (is) newBone('island ' + v.slice(1), is.bone, { Kind: 1, A: is.centre });
+    }
+    newBonePick = '';
+  };
+  const fromGeoset = source, fromIsland = addBone;
+
+  const list = el('div', { className: 'list' });
+  for (const b of newBonesOf(key)) {
+    const index = boneIndexOfRow(b.id);
+    const btn = el('button', { className: b.id === selNewBone ? 'current' : '', style: 'grid-template-columns: 1fr 90px 60px' },
+      el('span', { textContent: b.Name || 'new bone ' + b.id }), el('span', { className: 'muted', textContent: index >= 0 ? 'bone ' + index : 'waits' }),
+      el('span', { className: 'muted', textContent: rulesOf(b.id).length + ' rule(s)' }));
+    btn.onclick = () => { selNewBone = b.id; if (index >= 0) select(selModel, index); renderAll(); };
+    list.append(btn);
+  }
+
+  const parts = [el('h2', { textContent: 'Added bones' }), el('p', { className: 'hint', textContent: status }), el('div', { className: 'row' }, fromGeoset, fromIsland)];
+  if (newBonesOf(key).length) parts.push(list);
+
+  const b = newBonesOf(key).find((x) => x.id === selNewBone);
+  if (b) {
+    const parentOpts = {
+      custom: (n) => {
+        if (n !== 'ParentNew') return null;
+        const s = el('select', { title: 'Another added bone it hangs from (a chain), else ParentBone' });
+        s.append(el('option', { value: 0, textContent: '- (ParentBone)' }));
+        for (const o of newBonesOf(key)) if (o.id !== b.id) s.append(el('option', { value: o.id, textContent: newBoneName(o.id) }));
+        s.value = b.ParentNew;
+        s.onchange = () => set('ModelBones', b.id, 'ParentNew', s.value);
+        return s;
+      }
+    };
+    const del = el('button', { className: 'ghost', textContent: 'Delete this bone', title: 'And its rules; bodies on it lose their bone' });
+    del.onclick = async () => {
+      for (const r of rulesOf(b.id)) await removeRow('ModelBoneRules', r.id);
+      await removeRow('ModelBones', b.id);
+      selNewBone = 0;
+    };
+    parts.push(el('h2', { textContent: newBoneName(b.id) + (boneIndexOfRow(b.id) >= 0 ? ' (bone ' + boneIndexOfRow(b.id) + ')' : ' (waits for a bone)') }),
+      form('ModelBones', b, ['ID', 'Model'], 'middle', parentOpts), el('div', { className: 'row' }, del));
+
+    for (const r of rulesOf(b.id)) {
+      const uses = RULE_USES[r.Kind] || [];
+      const opts = { unused: (n) => ['Kind', 'Mode', 'Flags', 'Comment'].includes(n) || uses.includes(n) ? '' : 'Not used by a ' + (RULE_NAMES[r.Kind] || 'rule of this kind') };
+      const delR = el('button', { className: 'ghost', textContent: 'Delete rule' });
+      delR.onclick = () => removeRow('ModelBoneRules', r.id);
+      parts.push(el('div', { className: 'box', style: 'background:#1f2228' }, el('span', { className: 'muted', textContent: (r.Mode === 1 ? 'cut out: ' : 'add: ') + (RULE_NAMES[r.Kind] || 'rule') }),
+        form('ModelBoneRules', r, ['ID', 'Bone'], 'middle', opts), el('div', { className: 'row' }, delR)));
+    }
+
+    const kind = el('select');
+    Object.entries(RULE_NAMES).forEach(([v, n]) => kind.append(el('option', { value: v, textContent: n })));
+    const pivot = (() => { const i = boneIndexOfRow(b.id); const bone = i >= 0 ? model.bones.find((x) => x.index === i) : null; return bone ? bone.pivot : [0, 0, 0]; })();
+    const addRule = (mode) => addRow('ModelBoneRules', { Bone: b.id, Kind: Number(kind.value), Mode: mode, OnlyBone: -1, A: pivot, B: [0.1, 0.1, 0.1], Radius: 0.2 }).catch(fail);
+    parts.push(el('div', { className: 'row' }, kind, el('button', { className: 'ghost', textContent: '+ add rule', onclick: () => addRule(0) }),
+      el('button', { className: 'ghost', textContent: '+ cut-out rule', onclick: () => addRule(1) })),
+      el('p', { className: 'hint', textContent: 'The adds together are what the bone takes (none: the whole model), the cut-outs take from that; the order doesn\'t matter. Falloff fades the weight over that many yards past the edge. A new shape starts at the bone\'s pivot.' }));
+  }
+  return el('section', { className: 'box' }, ...parts);
+}
 
 // The bodies as a tree of who hangs from whom: roots hang from a bone (or nothing), each body under the body it hangs from.
 function bodyTree(bodies) {
@@ -484,8 +611,17 @@ let modelShape = '';
 async function pollModel(force) {
   if (!selModel) return;
   try { model = await sxc.get('/api/readout', { name: 'physics.model', arg: selModel }); } catch (e) { model = { error: e.message }; }
-  const shape = selModel + ':' + (model.error ? 'gone' : model.bones.length + model.physics);
-  if (force || shape !== modelShape) { modelShape = shape; renderAll(); }
+  const added = model.added ? [model.added.total, model.added.used, model.added.waiting].join('/') + model.bones.map((b) => b.row).join(',') : '';
+  const shape = selModel + ':' + (model.error ? 'gone' : model.bones.length + model.physics + added);
+  if (force || shape !== modelShape) {
+    const newModel = !modelShape.startsWith(selModel + ':');
+    modelShape = shape;
+    if (newModel || force) {
+      islands = null;
+      sxc.get('/api/readout', { name: 'physics.islands', arg: selModel }).then((r) => { islands = r.islands || []; render('middle'); }).catch(() => { islands = []; });
+    }
+    renderAll();
+  }
 }
 
 let loading = false, again = [];

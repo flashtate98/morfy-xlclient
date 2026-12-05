@@ -14,6 +14,7 @@
 #include "Engine/Source/Model2/M2Shared.h"
 #include "Engine/Source/Tempest/C44Matrix.h"
 #include "SXC/Api/sxc_world.h"
+#include "SXC/Models/ModelBones.h"
 #include "SXC/Physics/PhysicsEdits.h"
 #include "SXC/ThirdParty/imgui/imgui.h"
 #include "SXC/Ui/Ui.h"
@@ -190,6 +191,20 @@ namespace {
                    ",\"carried\":" + std::to_string(stats.carried) + ",\"unwritten\":" + std::to_string(stats.unwritten) + "}";
         }
 
+        // Bones added to the model (SXC::ModelBones): how many, how many taken, rows waiting for the model to load again.
+        SXC::ModelBones::Status added;
+        const bool hasAdded = SXC::ModelBones::StatusOf(shared, added);
+        out += ",\"added\":{\"loaded\":" + std::string(hasAdded ? "true" : "false") + ",\"original\":" + std::to_string(added.original) +
+               ",\"total\":" + std::to_string(added.total) + ",\"used\":" + std::to_string(added.used) + ",\"waiting\":" + std::to_string(added.waiting) + "}";
+
+        std::vector<SXC::ModelBones::Geoset> geosets;
+        SXC::ModelBones::GeosetsOf(shared, geosets);
+        out += ",\"geosets\":[";
+        for (size_t i = 0; i < geosets.size(); i++) {
+            out += (i ? "," : "") + std::string("{\"id\":") + std::to_string(geosets[i].id) + ",\"vertices\":" + std::to_string(geosets[i].vertices) + "}";
+        }
+        out += "]";
+
         out += ",\"bones\":[";
 
         for (uint32_t i = 0; i < data->m_bones.m_count; i++) {
@@ -199,10 +214,34 @@ namespace {
                    ",\"keyBone\":" + std::to_string(static_cast<int32_t>(b.m_boneId)) + ",\"flags\":" + std::to_string(b.m_flags) +
                    ",\"animated\":" + (SXC::PhysicsEdits::Animated(shared, i) ? "true" : "false") +
                    ",\"vertices\":" + std::to_string(SXC::PhysicsEdits::VerticesOn(shared, i)) +
+                   ",\"added\":" + (i >= added.original ? "true" : "false") + ",\"row\":" + std::to_string(SXC::ModelBones::RowOf(shared, i)) +
                    ",\"pivot\":" + Vector(b.m_pivot) + ",\"at\":" + Vector(BoneAt(model, i)) + "}";
         }
 
         return out + "]}";
+    }
+
+    // A model's islands (connected pieces of mesh), biggest first: where they are and which bone holds most of each.
+    std::string IslandsReadout(const std::string& arg) {
+        CM2Model* model = ModelById(arg);
+
+        if (!model) {
+            return "{\"error\":\"the model is gone (out of range, or unloaded)\"}";
+        }
+
+        std::vector<SXC::ModelBones::Island> islands;
+        SXC::ModelBones::IslandsOf(model->m_shared, islands);
+        std::string out = "{\"islands\":[";
+        const size_t count = std::min<size_t>(islands.size(), 100);
+
+        for (size_t i = 0; i < count; i++) {
+            const SXC::ModelBones::Island& is = islands[i];
+            out += (i ? "," : "") + std::string("{\"vertices\":") + std::to_string(is.vertices) + ",\"bone\":" + std::to_string(is.bone) +
+                   ",\"geoset\":" + std::to_string(is.geoset) + ",\"centre\":" + Vector(C3Vector(is.centre[0], is.centre[1], is.centre[2])) +
+                   ",\"top\":" + Vector(C3Vector(is.top[0], is.top[1], is.top[2])) + "}";
+        }
+
+        return out + "],\"count\":" + std::to_string(islands.size()) + "}";
     }
 
     // "model:bone" selects (the bone marked in the world, the overlay hidden too); "" clears.
@@ -441,6 +480,35 @@ namespace {
             }
         }
 
+        // The selected bone's vertices, by weight (yellow all of it, red a little): what an added bone takes, or what a
+        // file's bone moves. Read again twice a second (rules change live).
+        if (g_bone >= 0 && static_cast<uint32_t>(g_bone) < data->m_bones.m_count) {
+            static const CM2Model* s_for = nullptr;
+            static int s_bone = -1;
+            static uint32_t s_time = 0;
+            static std::vector<float> s_points;
+            const uint32_t now = static_cast<uint32_t>(ImGui::GetTime() * 1000.0);
+
+            if (s_for != g_selected || s_bone != g_bone || now - s_time > 500) {
+                s_for = g_selected;
+                s_bone = g_bone;
+                s_time = now;
+                SXC::ModelBones::WeightsOf(g_selected->m_shared, static_cast<uint32_t>(g_bone), s_points);
+            }
+
+            const size_t step = std::max<size_t>(1, s_points.size() / 4 / 4000);
+
+            for (size_t i = 0; i + 3 < s_points.size(); i += 4 * step) {
+                const C3Vector p = ModelPoint(g_selected, static_cast<uint32_t>(g_bone), s_points[i], s_points[i + 1], s_points[i + 2]);
+                ImVec2 q;
+
+                if (ToScreen(p, q)) {
+                    const float w = s_points[i + 3];
+                    draw->AddCircleFilled(q, 2.0f, IM_COL32(255, static_cast<int>(60 + 170 * w), 40, static_cast<int>(90 + 165 * w)));
+                }
+            }
+        }
+
         const std::shared_ptr<const M2Physics::Data> physics = g_selected->m_shared->m_sxcPhysics;
 
         if (!physics) {
@@ -480,6 +548,8 @@ namespace SXC::PhysicsEditView {
         SXC::Web::AddCommand("physics.add", "A body fitted to a bone, and its joint (arg: \"id:bone\"): two rows.", AddCommand);
         SXC::Web::AddCommand("physics.refit", "Fit a body's shape again to its bone (arg: \"id:body\").", RefitCommand);
         SXC::Web::AddCommand("physics.show", "Draw the joints' limits too (arg: \"limits=1\" or \"limits=0\").", ShowCommand);
+        SXC::Web::AddReadout("physics.islands", "A model's islands - connected pieces of mesh, welded by position (arg: its id), "
+                                                "biggest first.", IslandsReadout);
         SXC::Ui::AddMarkers(MarkerActive, DrawMarker);
     }
 }

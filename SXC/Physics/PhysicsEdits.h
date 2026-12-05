@@ -42,6 +42,11 @@ namespace SXC::PhysicsEdits {
     // The model's physics is the editor's (false: the file's, or none).
     bool IsOurs(const CM2Shared* shared);
 
+    // Rows for this model key exist (any thread; the model then loads with spare bones: SXC::ModelBones).
+    bool HasRows(const std::string& key);
+    // Rebuild every model's physics at the next Tick (the bones under it changed: SXC::ModelBones).
+    void Invalidate();
+
     // The key the rows carry: the path in lower case with '\', .mdx as .m2.
     std::string ModelKey(const char* fileName);
 

@@ -14,6 +14,7 @@
 #include "Engine/Source/Model2/M2Shared.h"
 #include "SXC/Data/Data.h"
 #include "SXC/Log.h"
+#include "SXC/Models/ModelBones.h"
 
 namespace {
     using namespace SXC::PhysicsEdits;
@@ -52,6 +53,9 @@ namespace {
                                                                       "step, the rest swept (retail's).");
         s.Flags("Flags").Group("Body").Bit(kFlagDisabled, "disabled (kept, not built)");
         s.Text("Comment").Tooltip("Free text for the editor; never read.");
+        // Appended (2026-12-05): a body on a bone added to the model (ModelBones), by its row - a new bone's index can change.
+        s.ForeignKey("ModelBone", "ModelBones").Group("Body").Tooltip("A bone added to the model (ModelBones) it sits on, in place "
+                                                                      "of Bone; 0: Bone.");
         return s;
     }
 
@@ -95,7 +99,7 @@ namespace {
     // --- the snapshot the loader thread may read ---------------------------------------------------------------------------
 
     struct BodyRow {
-        uint32_t id = 0, bone = 0, type = BodySimulated, shape = ShapeCapsule;
+        uint32_t id = 0, bone = 0, type = BodySimulated, shape = ShapeCapsule, modelBone = 0;
         float a[3] = {}, b[3] = {}, radius = 0.05f, density = 1000.0f, friction = 0.7f, restitution = 0.1f;
         float gravity = 1.0f, linearDamping = 0.5f, angularDamping = 0.5f, follow = 0.9f;
     };
@@ -128,6 +132,7 @@ namespace {
             BodyRow b;
             b.id = r.Id();
             b.bone = r.Uint("Bone");
+            b.modelBone = r.Uint("ModelBone");
             b.type = r.Uint("Type");
             b.shape = r.Uint("Shape");
 
@@ -229,7 +234,21 @@ namespace {
         std::unordered_map<uint32_t, uint32_t> byId;            // row id -> body
         std::unordered_map<uint32_t, uint32_t> followingOnBone; // bone -> a following body on it
 
-        for (const BodyRow& r : rows.bodies) {
+        for (const BodyRow& row : rows.bodies) {
+            BodyRow r = row;
+
+            // On a bone added to the model: where its row sits in this model now.
+            if (r.modelBone) {
+                const uint32_t bone = SXC::ModelBones::BoneOf(shared, r.modelBone);
+
+                if (bone == SXC::ModelBones::kNone) {
+                    notes += "body " + std::to_string(r.id) + ": its new bone #" + std::to_string(r.modelBone) + " isn't in the model (yet); ";
+                    continue;
+                }
+
+                r.bone = bone;
+            }
+
             if (r.bone >= boneCount) {
                 notes += "body " + std::to_string(r.id) + ": no bone " + std::to_string(r.bone) + "; ";
                 continue;
@@ -650,6 +669,16 @@ namespace SXC::PhysicsEdits {
         return found != s_ours.end() && found->second && found->second == shared->m_sxcPhysics.get();
     }
 
+    bool HasRows(const std::string& key) {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        const auto found = s_rows.find(key);
+        return found != s_rows.end() && !found->second.bodies.empty();
+    }
+
+    void Invalidate() {
+        s_generation = ~0u;
+    }
+
     void Tick() {
         if (!s_bodies || !s_joints) {
             return;
@@ -749,7 +778,7 @@ namespace SXC::PhysicsEdits {
                 continue;
             }
 
-            const uint32_t on = r.Uint("Bone");
+            const uint32_t on = r.Uint("ModelBone") ? SXC::ModelBones::BoneOf(shared, r.Uint("ModelBone")) : r.Uint("Bone");
 
             if (on == bone) {
                 error = "the bone has a body already (#" + std::to_string(r.Id()) + ")";
@@ -809,6 +838,13 @@ namespace SXC::PhysicsEdits {
         body.SetFloat(Column(s_bodies, "LinearDamping"), 0, 0.5f);
         body.SetFloat(Column(s_bodies, "AngularDamping"), 0, 0.5f);
         body.SetFloat(Column(s_bodies, "FollowFactor"), 0, 0.9f);
+
+        // A bone added to the model: the body follows its row, not its index.
+        if (const uint32_t row = SXC::ModelBones::RowOf(shared, bone)) {
+            body.SetUint(Column(s_bodies, "ModelBone"), 0, row);
+            body.SetString(Column(s_bodies, "Name"), 0, ("new bone " + std::to_string(row)).c_str());
+        }
+
         const uint32_t id = body.Id();
 
         // The joint: a shoulder hinged at the top of the part, its axis from there down through the part; it swings freely

@@ -29,6 +29,7 @@
 #include "Engine/Source/Os/OsMemory.h"
 #include "SXC/Log.h"  // SXC:
 #include "SXC/Physics/PhysicsEdits.h"  // SXC: kb physics-editor
+#include "SXC/Models/ModelBones.h"     // SXC: bones added to models
 #if defined(WOWDECOMP_RETAIL_MODELS)
 #include <mutex>
 #include <string>
@@ -1102,6 +1103,7 @@ void CM2Shared::ConvertTextureValuesToCombos() {
         uint32_t size = (this->m_fileSize + 15) & ~15u;
         M2Data* data = static_cast<M2Data*>(SIMD::AllocA16(size + comboBytes + transformBytes, __FILE__, __LINE__));
         memcpy(data, this->m_data, this->m_fileSize);
+        SXC::ModelBones::OnDataMoved(this, this->m_data, this->m_fileSize, data);   // SXC: our arrays outside the block
         SIMD::FreeA16(this->m_data);
         this->m_data = data;
         this->m_fileSize = size + comboBytes + transformBytes;
@@ -1359,6 +1361,10 @@ int32_t CM2Shared::InitializeSkinProfile() {
         wxl::seam::M2Shared::InitializeSkinProfile::Before(this);
     }
 
+    // Not in the original: SXC, the added bones' weights, palettes and influence counts (SXC::ModelBones) - before the
+    // instancing below reads the palettes and the effects are chosen by the influence counts.
+    SXC::ModelBones::OnSkinProfile(this);
+
     M2SkinProfile* skinData = this->m_skinData;
 
     this->m_maxInstances = skinData->m_indices.m_count ? 0x10000 / skinData->m_indices.m_count : 1;
@@ -1374,6 +1380,8 @@ int32_t CM2Shared::InitializeSkinProfile() {
     if (!this->m_maxInstances) {
         this->m_maxInstances = 1;
     }
+
+    SXC::ModelBones::AfterSkinProfile(this);   // SXC: one instance per draw with added bones (their palettes change live)
 
     this->m_instances = 1;
 
@@ -1996,6 +2004,14 @@ int32_t CM2Shared::Initialize() {
             maxBones = bones;
         }
     }
+
+    // Not in the original: SXC, bones added to the model (kb: physics-editor; SXC::ModelBones) - before the skin profile
+    // loads, which may happen right here (a cached file) and needs them.
+#if defined(WOWDECOMP_RETAIL_MODELS)
+    SXC::ModelBones::OnInitialize(this, IsRetailModel(this->m_fileName));
+#else
+    SXC::ModelBones::OnInitialize(this, false);
+#endif
 
     this->m_skinData = nullptr;
 

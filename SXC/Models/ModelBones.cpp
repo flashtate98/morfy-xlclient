@@ -78,11 +78,14 @@ namespace {
         s.Id();
         s.String("Name").Group("Bone").Tooltip("A name for the editor; never read (the bone gets no name the game sees).");
         s.Path("Model").Group("Bone").Tooltip("The model's path (any case, / or \\; .mdx and .m2 alike).");
-        s.Int("ParentBone").Group("Bone").Default(0).Tooltip("The existing bone it hangs from (its index; -1: the model's root).");
+        s.Int("ParentBone").Group("Bone").Default(0).Tooltip("The file's bone it hangs from (its index; -1: the model's root). Only the "
+                                                              "file's bones: an added bone as parent goes in ParentNew.");
         s.ForeignKey("ParentNew", "ModelBones").Group("Bone").Tooltip("Or a new bone it hangs from (a chain); 0: ParentBone.");
         s.Enum("PivotMode").Group("Pivot").Value(PivotTop, "the top of what it takes").Value(PivotCentre, "the centre of what it takes")
-            .Value(PivotPoint, "the point below").Tooltip("Where the bone turns (its pivot).");
-        s.Vector("Pivot", 3).Group("Pivot").Tooltip("Model space, yd: the pivot when PivotMode is the point.");
+            .Value(PivotPoint, "the defined Pivot point").Tooltip("Where the bone turns (its pivot): the highest vertex it takes, the "
+                                                                 "weighted middle of what it takes (more vertices pull harder), or the "
+                                                                 "Pivot field. Taking nothing: its parent's pivot.");
+        s.Vector("Pivot", 3).Group("Pivot").Tooltip("Model space, yd: the pivot - read only when PivotMode is the defined Pivot point.");
         s.Int("KeyBone").Group("Game").Default(-1).Tooltip("A key bone id the game may look this bone up by (-1: none - the safe "
                                                             "default). Applied when the model loads.");
         s.Uint("NameCrc").Group("Game").Tooltip("A bone name CRC (0: none), for matching bones between models (the item extension).");
@@ -103,7 +106,7 @@ namespace {
         s.Uint("Geoset").Group("Rule").Tooltip("Submesh: the geoset id (the editor lists the model's); every submesh with it.");
         s.Vector("A", 3).Group("Shape").Tooltip("Model space, yd: the island's point (the piece nearest it), a sphere's or box's centre, "
                                                 "a capsule's first end.");
-        s.Vector("B", 3).Group("Shape").Tooltip("A capsule's second end; a box's half sizes.");
+        s.Vector("B", 3).Group("Shape").Tooltip("A capsule's second end; a box's half sizes (from A to each face, along the model's axes).");
         s.Float("Radius").Group("Shape").Tooltip("yd: a sphere's or capsule's radius; for a submesh, how far around it vertices count too (0: the submesh only).");
         s.Float("Falloff").Group("Shape").Tooltip("yd past the edge over which the weight fades to none (0: a hard edge).");
         s.Int("OnlyBone").Group("Rule").Default(-1).Tooltip("Only vertices that were mostly on this existing bone (-1: any) - so a shape "
@@ -340,12 +343,20 @@ namespace {
             }
         }
 
-        std::unordered_map<uint64_t, uint32_t> at;
+        // Within 1 mm: a grid of 1 mm cells, each vertex checked against its cell and the 26 around it (snapping to the grid
+        // alone missed neighbours on either side of a cell's edge).
+        std::unordered_map<uint64_t, std::vector<uint32_t>> at;
+        const auto cell = [](float v) { return static_cast<int64_t>(std::floor(v * 1000.0f)); };
+        const auto keyOf = [](int64_t x, int64_t y, int64_t z) { return static_cast<uint64_t>((x & 0x1FFFFF) | ((y & 0x1FFFFF) << 21) | ((z & 0x1FFFFF) << 42)); };
         for (uint32_t j = 0; j < s.count; j++) {
-            const auto q = [](float v) { return static_cast<uint64_t>(static_cast<int64_t>(std::floor(v * 1000.0f)) & 0x1FFFFF); };
-            const uint64_t key = q(s.position[j].x) | (q(s.position[j].y) << 21) | (q(s.position[j].z) << 42);
-            const auto found = at.find(key);
-            if (found == at.end()) at.emplace(key, j); else join(j, found->second);
+            const Vec p = s.position[j];
+            const int64_t cx = cell(p.x), cy = cell(p.y), cz = cell(p.z);
+            for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
+                const auto found = at.find(keyOf(cx + dx, cy + dy, cz + dz));
+                if (found == at.end()) continue;
+                for (uint32_t k : found->second) if (Length(Sub(s.position[k], p)) <= 0.001f) join(j, k);
+            }
+            at[keyOf(cx, cy, cz)].push_back(j);
         }
 
         s.island.resize(s.count);
@@ -526,6 +537,12 @@ namespace {
             M2CompBone& out = data->m_bones[bone];
 
             uint32_t parent = b.parentBone < 0 ? 0xFFFFu : static_cast<uint32_t>(b.parentBone);
+            // ParentBone names a file's bone only: an added bone's number changes between loads (ParentNew names those).
+            if (parent != 0xFFFFu && parent >= st.original && !b.parentNew) {
+                SXC::LogOnce(("bones parent|" + std::to_string(b.id)).c_str(), "model bones: row %u: ParentBone %u isn't one of the file's "
+                             "bones (0..%u); bone 0 used - an added bone as parent goes in ParentNew", b.id, parent, st.original - 1);
+                parent = 0;
+            }
             if (b.parentNew) {
                 const uint32_t p = boneOfRow(b.parentNew);
                 if (p != kNone && p < bone) parent = p;   // a parent must come before its child in the bone list
@@ -716,7 +733,7 @@ namespace SXC::ModelBones {
     }
 
     void OnInitialize(CM2Shared* shared, bool retail) {
-        if (!shared || !shared->m_data || retail) return;
+        if (!shared || !shared->m_data) return;
         M2Data* data = shared->m_data;
         const std::string key = ModelKey(shared->m_fileName);
         ModelRows rows;
@@ -728,6 +745,9 @@ namespace SXC::ModelBones {
         }
 
         const bool edited = !rows.bones.empty() || SXC::PhysicsEdits::HasRows(key);
+        // Retail files (read by the retail loader into the same layout) only when edited (2026-12-06, first tried on
+        // 7az_ivybush_a03): "spare bones on every model" leaves them alone until they've proven themselves.
+        if (retail && !edited) return;
         const uint32_t spares = (edited || SparesFor(key)) ? static_cast<uint32_t>(Spares().Get()) : 0u;
         const uint32_t added = static_cast<uint32_t>(rows.bones.size()) + spares;
         const uint32_t original = data->m_bones.m_count;
@@ -957,7 +977,59 @@ namespace SXC::ModelBones {
             const Vec c = Mul(sums[i], 1.0f / static_cast<float>(std::max<uint32_t>(1, out[i].vertices)));
             out[i].centre[0] = c.x; out[i].centre[1] = c.y; out[i].centre[2] = c.z;
         }
-        std::sort(out.begin(), out.end(), [](const Island& a, const Island& b) { return a.vertices > b.vertices; });
+        // Top to bottom (by each island's highest vertex): what you can tell from looking at the model.
+        std::sort(out.begin(), out.end(), [](const Island& a, const Island& b) { return a.top[2] > b.top[2]; });
+    }
+
+    void IslandAt(const CM2Shared* shared, const float point[3], std::vector<float>& xyzb) {
+        xyzb.clear();
+        Skin s;
+        if (!shared || !Read(shared, s)) return;
+        FindIslands(s);
+        const Vec a = Of(point);
+        uint32_t best = kNone;
+        float nearest = 1e9f;
+        for (uint32_t j = 0; j < s.count; j++) {
+            if (s.section[j] == 0xFFFF) continue;
+            const float d = Length(Sub(s.position[j], a));
+            if (d < nearest) { nearest = d; best = j; }
+        }
+        if (best == kNone) return;
+        for (uint32_t j = 0; j < s.count; j++) {
+            if (s.island[j] == s.island[best]) xyzb.insert(xyzb.end(), { s.position[j].x, s.position[j].y, s.position[j].z, static_cast<float>(s.dominant[j]) });
+        }
+    }
+
+    bool NearestVertex(const CM2Shared* shared, const float point[3], float out[3]) {
+        Skin s;
+        if (!shared || !Read(shared, s)) return false;
+        const Vec a = Of(point);
+        float nearest = 1e9f;
+        for (uint32_t j = 0; j < s.count; j++) {
+            if (s.section[j] == 0xFFFF) continue;
+            const float d = Length(Sub(s.position[j], a));
+            if (d < nearest) { nearest = d; out[0] = s.position[j].x; out[1] = s.position[j].y; out[2] = s.position[j].z; }
+        }
+        return nearest < 1e8f;
+    }
+
+    void RulesOf(const CM2Shared* shared, uint32_t boneRow, std::vector<RuleShape>& out) {
+        out.clear();
+        if (!shared || !boneRow) return;
+        std::lock_guard<std::mutex> lock(s_mutex);
+        const auto rows = s_rows.find(ModelKey(shared->m_fileName));
+        if (rows == s_rows.end()) return;
+        for (const RuleRow& r : rows->second.rules) {
+            if (r.bone != boneRow) continue;
+            RuleShape shape{};
+            shape.id = r.id;
+            shape.kind = r.kind;
+            shape.mode = r.mode;
+            shape.radius = r.radius;
+            shape.falloff = r.falloff;
+            for (int k = 0; k < 3; k++) { shape.a[k] = r.a[k]; shape.b[k] = r.b[k]; }
+            out.push_back(shape);
+        }
     }
 
     void WeightsOf(const CM2Shared* shared, uint32_t bone, std::vector<float>& xyzw) {

@@ -33,6 +33,29 @@ namespace {
     int g_bone = -1;
     bool g_marker = false;
     bool g_limits = false;   // the page's "show limits": cones and hinge pins drawn too
+    // An added bone's rules drawn as shapes (the page's toggles): all on or off, some hidden, the one being edited brighter.
+    bool g_shapes = true;
+    std::vector<uint32_t> g_hiddenRules;
+    uint32_t g_focusRule = 0;
+    // The island under the page's mouse (its list): its vertices, x y z bone, rest pose.
+    std::vector<float> g_hover;
+    const CM2Model* g_hoverModel = nullptr;
+
+    std::vector<uint32_t> Ids(const std::string& list) {
+        std::vector<uint32_t> out;
+        for (size_t i = 0; i < list.size();) {
+            const size_t comma = list.find(',', i);
+            const std::string part = list.substr(i, comma == std::string::npos ? std::string::npos : comma - i);
+            if (!part.empty()) out.push_back(static_cast<uint32_t>(std::strtoul(part.c_str(), nullptr, 10)));
+            if (comma == std::string::npos) break;
+            i = comma + 1;
+        }
+        return out;
+    }
+
+    bool Point(const std::string& text, float out[3]) {
+        return std::sscanf(text.c_str(), "%f,%f,%f", &out[0], &out[1], &out[2]) == 3;
+    }
 
     struct Found {
         CM2Model* model;
@@ -221,7 +244,7 @@ namespace {
         return out + "]}";
     }
 
-    // A model's islands (connected pieces of mesh), biggest first: where they are and which bone holds most of each.
+    // A model's islands (connected pieces of mesh), top to bottom: where they are and which bone holds most of each.
     std::string IslandsReadout(const std::string& arg) {
         CM2Model* model = ModelById(arg);
 
@@ -232,7 +255,7 @@ namespace {
         std::vector<SXC::ModelBones::Island> islands;
         SXC::ModelBones::IslandsOf(model->m_shared, islands);
         std::string out = "{\"islands\":[";
-        const size_t count = std::min<size_t>(islands.size(), 100);
+        const size_t count = std::min<size_t>(islands.size(), 300);
 
         for (size_t i = 0; i < count; i++) {
             const SXC::ModelBones::Island& is = islands[i];
@@ -278,13 +301,51 @@ namespace {
         return id ? "{\"body\":" + std::to_string(id) + "}" : "{\"error\":" + SXC::Web::Quote(error) + "}";
     }
 
-    // "limits=1" / "limits=0": the joints' limits drawn too.
+    // "limits=1|0": the joints' limits; "shapes=1|0": an added bone's rules as shapes; "hide=3,7": those rules not drawn;
+    // "focus=5": that rule brighter (0: none); "hover=model:x,y,z": the island an island rule there takes ("hover=": none).
     std::string ShowCommand(const std::string& arg) {
-        if (arg.rfind("limits=", 0) == 0) {
-            g_limits = arg.size() > 7 && arg[7] == '1';
+        const size_t eq = arg.find('=');
+        const std::string key = arg.substr(0, eq), value = eq == std::string::npos ? "" : arg.substr(eq + 1);
+
+        if (key == "limits") {
+            g_limits = value == "1";
+        } else if (key == "shapes") {
+            g_shapes = value == "1";
+        } else if (key == "hide") {
+            g_hiddenRules = Ids(value);
+        } else if (key == "focus") {
+            g_focusRule = static_cast<uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
+        } else if (key == "hover") {
+            g_hover.clear();
+            g_hoverModel = nullptr;
+            const size_t colon = value.find(':');
+            CM2Model* model = colon == std::string::npos ? nullptr : ModelById(value.substr(0, colon));
+            float p[3];
+
+            if (model && Point(value.substr(colon + 1), p)) {
+                SXC::ModelBones::IslandAt(model->m_shared, p, g_hover);
+                g_hoverModel = model;
+            }
         }
 
-        return "{\"ok\":true,\"limits\":" + std::string(g_limits ? "true" : "false") + "}";
+        return "{\"ok\":true,\"limits\":" + std::string(g_limits ? "true" : "false") + ",\"shapes\":" + (g_shapes ? "true" : "false") + "}";
+    }
+
+    // "model:x,y,z": the model's vertex nearest that point (rest pose, model space).
+    std::string SnapCommand(const std::string& arg) {
+        const size_t colon = arg.find(':');
+        CM2Model* model = colon == std::string::npos ? nullptr : ModelById(arg.substr(0, colon));
+        float p[3], at[3];
+
+        if (!model) {
+            return "{\"error\":\"the model is gone (out of range, or unloaded)\"}";
+        }
+
+        if (!Point(arg.substr(colon + 1), p) || !SXC::ModelBones::NearestVertex(model->m_shared, p, at)) {
+            return "{\"error\":\"no vertex found\"}";
+        }
+
+        return "{\"at\":" + Vector(C3Vector(at[0], at[1], at[2])) + "}";
     }
 
     // "model:body": the body's shape fitted again to its bone.
@@ -448,6 +509,156 @@ namespace {
         }
     }
 
+    // --- an added bone's rules as shapes -------------------------------------------------------------------------------------
+
+    struct ShapePen {
+        ImDrawList* draw;
+        uint32_t bone;
+        ImU32 colour;
+        float thickness;
+    };
+
+    void Segment(const ShapePen& pen, const float* a, const float* b) {
+        ImVec2 p, q;
+        if (ToScreen(ModelPoint(g_selected, pen.bone, a[0], a[1], a[2]), p) && ToScreen(ModelPoint(g_selected, pen.bone, b[0], b[1], b[2]), q)) {
+            pen.draw->AddLine(p, q, pen.colour, pen.thickness);
+        }
+    }
+
+    // An arc around `c` in the plane of the unit vectors u and v, from angle t0 to t1 (radians).
+    void Arc(const ShapePen& pen, const float* c, const float* u, const float* v, float r, float t0, float t1) {
+        constexpr int kSteps = 24;
+        float previous[3];
+        for (int k = 0; k <= kSteps; k++) {
+            const float t = t0 + (t1 - t0) * k / kSteps;
+            const float p[3] = { c[0] + (u[0] * std::cos(t) + v[0] * std::sin(t)) * r, c[1] + (u[1] * std::cos(t) + v[1] * std::sin(t)) * r,
+                                 c[2] + (u[2] * std::cos(t) + v[2] * std::sin(t)) * r };
+            if (k) Segment(pen, previous, p);
+            std::copy(p, p + 3, previous);
+        }
+    }
+
+    void Box(const ShapePen& pen, const float* c, const float* h) {
+        float corner[8][3];
+        for (int i = 0; i < 8; i++) {
+            for (int k = 0; k < 3; k++) corner[i][k] = c[k] + ((i >> k) & 1 ? std::fabs(h[k]) : -std::fabs(h[k]));
+        }
+        for (int i = 0; i < 8; i++) {
+            for (int k = 0; k < 3; k++) {
+                if (!((i >> k) & 1)) Segment(pen, corner[i], corner[i | (1 << k)]);
+            }
+        }
+    }
+
+    void Sphere(const ShapePen& pen, const float* c, float r) {
+        static const float x[3] = { 1, 0, 0 }, y[3] = { 0, 1, 0 }, z[3] = { 0, 0, 1 };
+        constexpr float kTau = 6.2831853f;
+        Arc(pen, c, x, y, r, 0.0f, kTau);
+        Arc(pen, c, x, z, r, 0.0f, kTau);
+        Arc(pen, c, y, z, r, 0.0f, kTau);
+    }
+
+    void Capsule(const ShapePen& pen, const float* a, const float* b, float r) {
+        float axis[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+        const float length = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+        if (length < 1e-5f) { Sphere(pen, a, r); return; }
+        for (float& f : axis) f /= length;
+        // Two directions across the axis.
+        const float helper[3] = { std::fabs(axis[2]) < 0.9f ? 0.0f : 1.0f, 0.0f, std::fabs(axis[2]) < 0.9f ? 1.0f : 0.0f };
+        float u[3] = { axis[1] * helper[2] - axis[2] * helper[1], axis[2] * helper[0] - axis[0] * helper[2], axis[0] * helper[1] - axis[1] * helper[0] };
+        const float lu = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+        for (float& f : u) f /= lu;
+        const float v[3] = { axis[1] * u[2] - axis[2] * u[1], axis[2] * u[0] - axis[0] * u[2], axis[0] * u[1] - axis[1] * u[0] };
+        const float back[3] = { -axis[0], -axis[1], -axis[2] };
+        constexpr float kPi = 3.14159265f;
+
+        Arc(pen, a, u, v, r, 0.0f, 2.0f * kPi);
+        Arc(pen, b, u, v, r, 0.0f, 2.0f * kPi);
+        const float* const sides[2] = { u, v };
+        for (const float* side : sides) {
+            for (float s : { -1.0f, 1.0f }) {
+                const float p[3] = { a[0] + side[0] * r * s, a[1] + side[1] * r * s, a[2] + side[2] * r * s };
+                const float q[3] = { b[0] + side[0] * r * s, b[1] + side[1] * r * s, b[2] + side[2] * r * s };
+                Segment(pen, p, q);
+            }
+            Arc(pen, b, side, axis, r, 0.0f, kPi);   // the caps, bulging outwards
+            Arc(pen, a, side, back, r, 0.0f, kPi);
+        }
+    }
+
+    // A point marked with a ring and its name ("A", "B").
+    void Handle(const ShapePen& pen, const float* p, const char* name) {
+        ImVec2 q;
+        if (!ToScreen(ModelPoint(g_selected, pen.bone, p[0], p[1], p[2]), q)) return;
+        pen.draw->AddCircleFilled(q, 4.0f, pen.colour);
+        pen.draw->AddCircle(q, 6.0f, IM_COL32(0, 0, 0, 200), 0, 1.0f);
+        pen.draw->AddText(ImVec2(q.x + 7.0f, q.y - 7.0f), pen.colour, name);
+    }
+
+    // The selected added bone's rules, in its pose like its vertices: adds green, cut-outs red, the falloff's outer edge
+    // fainter, the rule being edited brighter. Islands as their point only (what they take shows as the bone's dots).
+    void DrawRules(ImDrawList* draw) {
+        const uint32_t row = SXC::ModelBones::RowOf(g_selected->m_shared, static_cast<uint32_t>(g_bone));
+        if (!g_shapes || !row) return;
+        std::vector<SXC::ModelBones::RuleShape> rules;
+        SXC::ModelBones::RulesOf(g_selected->m_shared, row, rules);
+
+        for (const SXC::ModelBones::RuleShape& r : rules) {
+            if (std::find(g_hiddenRules.begin(), g_hiddenRules.end(), r.id) != g_hiddenRules.end()) continue;
+            const bool focus = r.id == g_focusRule;
+            const int alpha = focus ? 255 : (g_focusRule ? 110 : 190);
+            const ImU32 colour = r.mode == SXC::ModelBones::ModeCut ? IM_COL32(255, 90, 90, alpha) : IM_COL32(110, 235, 120, alpha);
+            const ShapePen pen{ draw, static_cast<uint32_t>(g_bone), colour, focus ? 2.5f : 1.3f };
+            ShapePen faint = pen;
+            faint.colour = (colour & 0x00FFFFFFu) | (static_cast<ImU32>(alpha / 3) << IM_COL32_A_SHIFT);
+            faint.thickness = 1.0f;
+            const float radius = std::max(0.0f, r.radius), falloff = std::max(0.0f, r.falloff);
+
+            switch (r.kind) {
+                case SXC::ModelBones::RuleSphere:
+                    Sphere(pen, r.a, radius);
+                    if (falloff > 0.0f) Sphere(faint, r.a, radius + falloff);
+                    Handle(pen, r.a, "A");
+                    break;
+                case SXC::ModelBones::RuleCapsule:
+                    Capsule(pen, r.a, r.b, radius);
+                    if (falloff > 0.0f) Capsule(faint, r.a, r.b, radius + falloff);
+                    Handle(pen, r.a, "A");
+                    Handle(pen, r.b, "B");
+                    break;
+                case SXC::ModelBones::RuleBox: {
+                    Box(pen, r.a, r.b);
+                    if (falloff > 0.0f) {
+                        const float grown[3] = { std::fabs(r.b[0]) + falloff, std::fabs(r.b[1]) + falloff, std::fabs(r.b[2]) + falloff };
+                        Box(faint, r.a, grown);
+                    }
+                    Handle(pen, r.a, "A");
+                    break;
+                }
+                case SXC::ModelBones::RuleIsland:
+                    Handle(pen, r.a, "A");
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    // The island under the page's mouse: its vertices in cyan, each on its own bone.
+    void DrawHover(ImDrawList* draw) {
+        if (g_hover.empty() || g_hoverModel != g_selected) return;
+        const uint32_t boneCount = g_selected->m_shared->m_data->m_bones.m_count;
+        const size_t step = std::max<size_t>(1, g_hover.size() / 4 / 4000);
+
+        for (size_t i = 0; i + 3 < g_hover.size(); i += 4 * step) {
+            const uint32_t bone = static_cast<uint32_t>(g_hover[i + 3]);
+            ImVec2 q;
+            if (bone < boneCount && ToScreen(ModelPoint(g_selected, bone, g_hover[i], g_hover[i + 1], g_hover[i + 2]), q)) {
+                draw->AddCircleFilled(q, 2.5f, IM_COL32(80, 230, 255, 230));
+            }
+        }
+    }
+
     // The selected model's bones (dots, lines to their parents), the selected bone yellow, the bodies' shapes as their axes.
     void DrawMarker(void*) {
         if (!Current(g_selected)) {
@@ -507,7 +718,11 @@ namespace {
                     draw->AddCircleFilled(q, 2.0f, IM_COL32(255, static_cast<int>(60 + 170 * w), 40, static_cast<int>(90 + 165 * w)));
                 }
             }
+
+            DrawRules(draw);
         }
+
+        DrawHover(draw);
 
         const std::shared_ptr<const M2Physics::Data> physics = g_selected->m_shared->m_sxcPhysics;
 
@@ -547,9 +762,11 @@ namespace SXC::PhysicsEditView {
         SXC::Web::AddCommand("physics.select", "Select a model's bone (arg: \"id:bone\"; \"\" clears): marked in the world.", SelectCommand);
         SXC::Web::AddCommand("physics.add", "A body fitted to a bone, and its joint (arg: \"id:bone\"): two rows.", AddCommand);
         SXC::Web::AddCommand("physics.refit", "Fit a body's shape again to its bone (arg: \"id:body\").", RefitCommand);
-        SXC::Web::AddCommand("physics.show", "Draw the joints' limits too (arg: \"limits=1\" or \"limits=0\").", ShowCommand);
+        SXC::Web::AddCommand("physics.show", "What the marker draws (arg: \"limits=1|0\", \"shapes=1|0\" - an added bone's rules, "
+                                             "\"hide=<rule ids>\", \"focus=<rule id>\", \"hover=<id>:x,y,z\" - the island there).", ShowCommand);
+        SXC::Web::AddCommand("physics.snap", "The model's vertex nearest a point (arg: \"id:x,y,z\", model space).", SnapCommand);
         SXC::Web::AddReadout("physics.islands", "A model's islands - connected pieces of mesh, welded by position (arg: its id), "
-                                                "biggest first.", IslandsReadout);
+                                                "top to bottom by their highest vertex.", IslandsReadout);
         SXC::Ui::AddMarkers(MarkerActive, DrawMarker);
     }
 }

@@ -40,7 +40,8 @@ namespace SXC::ModelBones {
     // Every frame (main thread): an edit re-applies the rules on the loaded models (bones taken from their spares).
     void Tick();
 
-    // CM2Shared::Initialize, before the skin profile (any thread): the model's new bones appended. `retail`: left alone.
+    // CM2Shared::Initialize, before the skin profile (any thread): the model's new bones appended. `retail` (read by the
+    // retail loader): only with rows of its own, never by "spare bones on every model".
     void OnInitialize(CM2Shared* shared, bool retail);
     // CM2Shared::InitializeSkinProfile, first (any thread): the weights, palettes and influence counts.
     void OnSkinProfile(CM2Shared* shared);
@@ -70,7 +71,15 @@ namespace SXC::ModelBones {
     struct Geoset { uint32_t id; uint32_t vertices; };
     void GeosetsOf(const CM2Shared* shared, std::vector<Geoset>& out);
     struct Island { float centre[3]; float top[3]; uint32_t vertices; uint32_t bone; uint32_t geoset; };
-    void IslandsOf(const CM2Shared* shared, std::vector<Island>& out);
+    void IslandsOf(const CM2Shared* shared, std::vector<Island>& out);   // top to bottom (by their highest vertex)
+    // The island an island rule at `point` takes (x, y, z, its vertices' main bone - model space, rest pose): the page's hover.
+    void IslandAt(const CM2Shared* shared, const float point[3], std::vector<float>& xyzb);
+    // The model's vertex nearest `point` (rest pose): an island rule's point snapped onto the mesh.
+    bool NearestVertex(const CM2Shared* shared, const float point[3], float out[3]);
+
+    // A new bone's rules as they apply now (the enabled ones): drawn in the world.
+    struct RuleShape { uint32_t id, kind, mode; float a[3], b[3], radius, falloff; };
+    void RulesOf(const CM2Shared* shared, uint32_t boneRow, std::vector<RuleShape>& out);
 
     // The vertices weighted to `bone` (model space) and their weight 0..1: for the marker.
     void WeightsOf(const CM2Shared* shared, uint32_t bone, std::vector<float>& xyzw);

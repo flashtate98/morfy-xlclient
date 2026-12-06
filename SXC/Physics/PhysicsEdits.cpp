@@ -91,8 +91,11 @@ namespace {
         s.Flags("Flags").Group("Joint").Bit(kFlagDisabled, "disabled (kept, not built)");
         s.Text("Comment").Tooltip("Free text for the editor; never read.");
         // Appended (2026-12-05): which bone a joint with BodyA 0 hangs from. Old rows read 0: the parent bone, as before.
-        s.Uint("HangBone").Group("Joint").Tooltip("With BodyA 0: the bone body B hangs from, + 1 (0: body B's bone's parent). The "
-                                                  "page shows it as \"follows bone N\".");
+        s.Uint("HangBone").Group("Joint").Tooltip("With BodyA 0: the file's bone body B hangs from, + 1 (0: body B's bone's parent). "
+                                                  "The page shows it as \"follows bone N\".");
+        // Appended (2026-12-06): an added bone's number changes between loads, so a joint names one by its row.
+        s.ForeignKey("HangNew", "ModelBones").Group("Joint").Tooltip("With BodyA 0: a bone added to the model (ModelBones) body B "
+                                                                     "hangs from, by its row; wins over HangBone. 0: HangBone.");
         return s;
     }
 
@@ -105,7 +108,7 @@ namespace {
     };
 
     struct JointRow {
-        uint32_t id = 0, bodyA = 0, bodyB = 0, type = JointShoulder, target = TargetRest, hangBone = 0;
+        uint32_t id = 0, bodyA = 0, bodyB = 0, type = JointShoulder, target = TargetRest, hangBone = 0, hangNew = 0;
         float anchor[3] = {}, axis[3] = { 0.0f, 0.0f, -1.0f }, limits[2] = {}, cone = 45.0f, spring[4] = {}, motor[3] = {};
     };
 
@@ -166,6 +169,7 @@ namespace {
             j.type = r.Uint("Type");
             j.target = r.Uint("Target");
             j.hangBone = r.Uint("HangBone");
+            j.hangNew = r.Uint("HangNew");
 
             for (uint32_t k = 0; k < 3; k++) {
                 j.anchor[k] = r.Float("Anchor", k);
@@ -347,6 +351,15 @@ namespace {
             if (r.bodyA == 0) {
                 const uint32_t bone = d->bodies[b->second].bone;
                 uint32_t parent = r.hangBone > 0 && r.hangBone - 1 < boneCount ? r.hangBone - 1 : m->m_bones[bone].m_parentIndex;
+
+                if (r.hangNew) {
+                    parent = SXC::ModelBones::BoneOf(shared, r.hangNew);
+
+                    if (parent == SXC::ModelBones::kNone) {
+                        notes += "joint " + std::to_string(r.id) + ": its new bone #" + std::to_string(r.hangNew) + " isn't in the model (yet); ";
+                        continue;
+                    }
+                }
 
                 if (parent >= boneCount) {
                     parent = bone == 0 ? 0xFFFFFFFFu : 0;   // a root bone hangs off bone 0, bone 0 off nothing
@@ -853,7 +866,12 @@ namespace SXC::PhysicsEdits {
         joint.SetString(Column(s_joints, "Model"), 0, shared->m_fileName);
         joint.SetUint(Column(s_joints, "BodyA"), 0, parentBody);
         joint.SetUint(Column(s_joints, "BodyB"), 0, id);
-        joint.SetUint(Column(s_joints, "HangBone"), 0, hangBone);
+        // Hanging from an added bone: by its row (its number changes between loads).
+        if (const uint32_t row = hangBone ? SXC::ModelBones::RowOf(shared, hangBone - 1) : 0) {
+            joint.SetUint(Column(s_joints, "HangNew"), 0, row);
+        } else {
+            joint.SetUint(Column(s_joints, "HangBone"), 0, hangBone);
+        }
         joint.SetUint(Column(s_joints, "Type"), 0, JointShoulder);
         const Vec anchor = Sub(top, PivotOf(m, bone));
         const float anchors[3] = { anchor.x, anchor.y, anchor.z };

@@ -100,37 +100,33 @@ async function setRole(k, em, role) {
 
 const copyLine = (r, values) => ({ Field: r.Field, Kind: r.Kind, Curve: r.Curve, Value: r.Value.slice(), Flags: r.Flags, ...values });
 
-// The role's lines into the emitter's own (its own single values stay), the role dropped.
+// The role's lines into the emitter's own (its own single values stay), the role dropped. One action (one undo).
 async function detach() {
-  const k = key(), role = roleOf(k, ui.emitter);
+  const k = key(), role = roleOf(k, ui.emitter), a = assignment(k, ui.emitter);
   if (!role) return;
   const own = ownLines(k, ui.emitter);
-  for (const r of roleLines(role)) {
-    if (r.Kind !== KIND.curve && own.some((o) => o.Field === r.Field && o.Kind === r.Kind)) continue;
-    await store.add('ParticleOverrides', copyLine(r, { Model: k, Emitter: ui.emitter }));
-  }
-  await setRole(k, ui.emitter, 0);
+  const copies = roleLines(role).filter((r) => r.Kind === KIND.curve || !own.some((o) => o.Field === r.Field && o.Kind === r.Kind))
+    .map((r, i) => ({ table: 'ParticleOverrides', ref: 'l' + i, values: copyLine(r, { Model: k, Emitter: ui.emitter }) }));
+  await store.addMany(copies, a ? [['remove', 'ParticleEmitterRoles', a.id]] : []);
 }
 
 // A new role from the role's lines and the emitter's own (own single values replace the role's); the emitter takes it.
+// One action (one undo).
 async function makeRole() {
-  const k = key(), old = roleOf(k, ui.emitter), own = ownLines(k, ui.emitter);
-  const id = await store.add('ParticleRoles', { Name: 'role ' + (store.rows('ParticleRoles').length + 1) });
-  for (const r of roleLines(old)) {
-    if (r.Kind !== KIND.curve && own.some((o) => o.Field === r.Field && o.Kind === r.Kind)) continue;
-    await store.add('ParticleOverrides', copyLine(r, { Role: id }));
-  }
-  for (const r of own) { await store.add('ParticleOverrides', copyLine(r, { Role: id })); await store.remove('ParticleOverrides', r.id); }
-  await setRole(k, ui.emitter, id);
-  store.setUi({ openRole: id });
+  const k = key(), old = roleOf(k, ui.emitter), own = ownLines(k, ui.emitter), a = assignment(k, ui.emitter);
+  const inherited = roleLines(old).filter((r) => r.Kind === KIND.curve || !own.some((o) => o.Field === r.Field && o.Kind === r.Kind));
+  const rows = [{ table: 'ParticleRoles', ref: 'role', values: { Name: 'role ' + (store.rows('ParticleRoles').length + 1) } },
+    ...[...inherited, ...own].map((r, i) => ({ table: 'ParticleOverrides', ref: 'l' + i, values: copyLine(r, { Role: { ref: 'role' } }) })),
+    ...(a ? [] : [{ table: 'ParticleEmitterRoles', ref: 'take', values: { Model: k, Emitter: ui.emitter, Role: { ref: 'role' } } }])];
+  const ids = await store.addMany(rows, [...own.map((r) => ['remove', 'ParticleOverrides', r.id]), ...(a ? [['setref', 'ParticleEmitterRoles', a.id, 'Role', 0, 'role']] : [])]);
+  store.setUi({ openRole: ids.role });
 }
 
 async function deleteRole(id) {
   if (roleUsers(id)) return;
   const rl = roleLines(id);
   if (rl.length && !confirm('Delete the role "' + roleName(id) + '" and its ' + rl.length + ' line(s)?')) return;
-  for (const r of rl) await store.remove('ParticleOverrides', r.id);
-  await store.remove('ParticleRoles', id);
+  await store.batch([...rl.map((r) => ['remove', 'ParticleOverrides', r.id]), ['remove', 'ParticleRoles', id]]);
   if (ui.openRole === id) store.setUi({ openRole: 0 });
 }
 

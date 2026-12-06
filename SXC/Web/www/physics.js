@@ -135,17 +135,20 @@ function select(sel) {
 
 async function addBody(index) {
   const r = await store.command('physics.add', ui.model + ':' + index);
-  if (r && r.body) { await store.load('PhysicsBodies'); await store.load('PhysicsJoints'); select('body:' + r.body); }
+  if (r && r.error) store.fail(new Error(r.error));
+  if (r && r.body) { store.recordAction(['PhysicsBodies', 'PhysicsJoints']); await store.load('PhysicsBodies'); await store.load('PhysicsJoints'); select('body:' + r.body); }
 }
 
 // A new added bone with its first rule; the parent by number (a file's bone) or by row (an added one).
 async function createBone(name, parent, rule) {
   const m = model();
   if (!m) return;
-  const id = await store.add('ModelBones', { Name: name, Model: m.path, ParentBone: parent.parentNew ? 0 : parent.parentBone, ParentNew: parent.parentNew || 0, PivotMode: 0, KeyBone: -1 });
-  await store.add('ModelBoneRules', { Bone: id, Mode: 0, OnlyBone: -1, ...rule });
+  // The bone and its first rule as one action (one undo).
+  const ids = await store.addMany([
+    { table: 'ModelBones', ref: 'bone', values: { Name: name, Model: m.path, ParentBone: parent.parentNew ? 0 : parent.parentBone, ParentNew: parent.parentNew || 0, PivotMode: 0, KeyBone: -1 } },
+    { table: 'ModelBoneRules', ref: 'rule', values: { Bone: { ref: 'bone' }, Mode: 0, OnlyBone: -1, ...rule } }]);
   store.setUi({ newBone: null });
-  select('added:' + id);
+  select('added:' + ids.bone);
 }
 
 // A rule placed where it makes sense: shapes around the bone's pivot (its own when placed, else its parent's).
@@ -164,21 +167,22 @@ async function deleteAdded(row) {
   const more = [rules.length && rules.length + ' rule(s)', on.length && on.length + ' body(ies) with their joints'].filter(Boolean);
   if ((more.length || children.length) && !confirm('Delete "' + addedName(row) + '"' + (more.length ? ' with ' + more.join(' and ') : '') + '?' +
     (children.length ? '\n' + children.length + ' added bone(s) hanging from it move to bone 0.' : ''))) return;
-  for (const b of on) await deleteBody(b.id, true);
-  for (const r of rules) await store.remove('ModelBoneRules', r.id);
-  for (const c of children) await store.setMany('ModelBones', c.id, { ParentNew: 0, ParentBone: 0 });
-  await store.remove('ModelBones', row);
+  // One action (one undo): the bodies with their joints, the rules, the children moved, the bone.
+  await store.batch([...on.flatMap((b) => bodyOps(b.id)), ...rules.map((r) => ['remove', 'ModelBoneRules', r.id]),
+    ...children.flatMap((c) => [['set', 'ModelBones', c.id, 'ParentNew', 0, 0], ['set', 'ModelBones', c.id, 'ParentBone', 0, 0]]),
+    ['remove', 'ModelBones', row]]);
   select('');
 }
 
-async function deleteBody(id, quiet) {
-  const own = joints().filter((j) => j.BodyB === id);
+// The edits that delete a body: its joint gone, the bodies hanging from it hung from their bone's parent.
+const bodyOps = (id) => [...joints().filter((j) => j.BodyA === id).map((j) => ['set', 'PhysicsJoints', j.id, 'BodyA', 0, 0]),
+  ...joints().filter((j) => j.BodyB === id).map((j) => ['remove', 'PhysicsJoints', j.id]), ['remove', 'PhysicsBodies', id]];
+
+async function deleteBody(id) {
   const hanging = joints().filter((j) => j.BodyA === id);
-  if (!quiet && hanging.length && !confirm('Delete "' + bodyName(id) + '"? ' + hanging.length + ' body(ies) hang from it and will hang from their bone\'s parent instead.')) return;
-  for (const j of hanging) await store.set('PhysicsJoints', j.id, 'BodyA', 0);
-  for (const j of own) await store.remove('PhysicsJoints', j.id);
-  await store.remove('PhysicsBodies', id);
-  if (!quiet) select('');
+  if (hanging.length && !confirm('Delete "' + bodyName(id) + '"? ' + hanging.length + ' body(ies) hang from it and will hang from their bone\'s parent instead.')) return;
+  await store.batch(bodyOps(id));
+  select('');
 }
 
 // --- the tree ---------------------------------------------------------------------------------------------------------------
@@ -423,7 +427,7 @@ function BodyInspector({ id }) {
   const m = model();
   const all = bodies();
   const index = boneOfBody(body);
-  const refit = async () => { const r = await store.command('physics.refit', ui.model + ':' + id); if (r && r.error) store.fail(new Error(r.error)); };
+  const refit = async () => { const r = await store.command('physics.refit', ui.model + ':' + id); if (r && r.error) store.fail(new Error(r.error)); else store.recordAction(['PhysicsBodies']); };
   const where = body.ModelBone ? addedName(body.ModelBone) + (index >= 0 ? ' (bone ' + index + ')' : ' (not placed)') : 'bone ' + body.Bone;
   return html`
     <${Section} title=${body.Name || 'body ' + id} badges=${html`<${Badge}>on ${where}<//>`}

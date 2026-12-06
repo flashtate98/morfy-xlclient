@@ -12,12 +12,16 @@ function setup() {
       Bones: {
         fields: [{ name: 'ID', type: 'id' }, { name: 'Name', type: 'string' }, { name: 'Pivot', type: 'float', count: 3 }, { name: 'Mode', type: 'enum' }],
         rows: [[1, 'Lamp', [0, 0, 1], 0]]
+      },
+      Rules: {
+        fields: [{ name: 'ID', type: 'id' }, { name: 'Bone', type: 'reference', target: 'Bones' }, { name: 'Radius', type: 'float' }],
+        rows: []
       }
     },
     readouts: { 'models': (arg) => ({ models: [arg] }) },
     commands: { 'show': (arg) => ({ ok: true, arg }) }
   });
-  const store = createStore(client, { tables: ['Bones'], ui: { selected: 0 } });
+  const store = createStore(client, { tables: ['Bones', 'Rules'], ui: { selected: 0 } });
   return { client, store };
 }
 
@@ -74,6 +78,33 @@ test('undo restores the edited table; save clears its changes', async () => {
   await store.save();
   await tick();
   assert.deepEqual(store.changes(), []);
+});
+
+test('an action over two tables undoes and redoes as one', async () => {
+  const { store } = setup();
+  await store.start();
+  const ids = await store.addMany([{ table: 'Bones', ref: 'b', values: { Name: 'Hook', Pivot: [1, 2, 3] } }, { table: 'Rules', ref: 'r', values: { Bone: { ref: 'b' }, Radius: 0.2 } }]);
+  assert.equal(store.row('Rules', ids.r).Bone, ids.b);
+  assert.deepEqual(store.row('Bones', ids.b).Pivot, [1, 2, 3]);
+  await store.undo();
+  await tick();
+  assert.equal(store.row('Bones', ids.b), null);
+  assert.equal(store.row('Rules', ids.r), null);
+  assert.equal(store.row('Bones', 1).Name, 'Lamp');
+  await store.redo();
+  await tick();
+  assert.equal(store.row('Bones', ids.b).Name, 'Hook');
+  assert.equal(store.row('Rules', ids.r).Bone, ids.b);
+});
+
+test('setMany is one step', async () => {
+  const { store } = setup();
+  await store.start();
+  await store.setMany('Bones', 1, { Name: 'Lantern', Mode: 2, Pivot: [5, 5, 5] });
+  await store.undo();
+  await tick();
+  assert.equal(store.row('Bones', 1).Name, 'Lamp');
+  assert.deepEqual(store.row('Bones', 1).Pivot, [0, 0, 1]);
 });
 
 test('subscribers hear one batched change per burst', async () => {

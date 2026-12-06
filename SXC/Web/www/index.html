@@ -4,25 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SXC tools: tables</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="lib/ui.css">
+<link rel="stylesheet" href="tables.css">
 </head>
 <body>
-<header>
-  <h1>SXC tools</h1>
-  <nav><a href="index.html" class="current">Tables</a><a href="particles.html">Particles</a><a href="physics.html">Physics</a></nav>
-  <span id="player" class="muted"></span>
-  <span id="link" class="status off">connecting…</span>
-</header>
-<main>
-  <aside>
-    <input id="tableFilter" type="search" placeholder="filter tables" aria-label="Filter tables">
-    <ul id="tables"></ul>
-  </aside>
-  <section id="table">
-    <p class="muted">Pick a table. Edits apply to the game at once (in memory); Save writes the cdbc.</p>
-  </section>
-</main>
-<script src="sxc.js"></script>
-<script src="tables.js"></script>
+<div id="app"></div>
+<script type="module" src="tables.js"></script>
 </body>
 </html>

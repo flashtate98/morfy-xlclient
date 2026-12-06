@@ -21,8 +21,9 @@ export function fakeClient(setup) {
 
   // An edit: the old rows kept for undo, the generation bumped, an event sent (after the reply, as the client does).
   function edit(t, fn) {
-    t.undo.push(clone(t.rows));
-    t.redo = [];
+    // In a batch, the table's first edit takes the undo step and the rest join it (as the client's BeginGroup).
+    if (!t.grouping || !t.groupTaken) { t.undo.push(clone(t.rows)); t.redo = []; }
+    if (t.grouping) t.groupTaken = true;
     fn();
     t.generation++;
     t.changes = true;
@@ -75,7 +76,28 @@ export function fakeClient(setup) {
       if (t.redo.length) { t.undo.push(clone(t.rows)); t.rows = t.redo.pop(); t.generation++; emit(t); }
       return { ok: true, generation: t.generation };
     },
+    '/api/table/reload': (p) => { const t = need(p); t.undo = []; t.redo = []; t.changes = false; t.generation++; emit(t); return { ok: true }; },
     '/api/table/save': (p) => { const t = need(p); t.changes = false; emit(t); return { ok: true, generation: t.generation }; },
+    // As the client's /api/batch: lines of tab-separated, percent-encoded fields; one undo step per table.
+    '/api/batch': (p) => {
+      const refs = {};
+      const grouped = new Set();
+      const idOf = (text) => (text[0] === '@' ? refs[text.slice(1)] : Number(text));
+      try {
+        for (const line of String(p.ops || '').split('\n')) {
+          if (!line) continue;
+          const f = line.split('\t').map(decodeURIComponent);
+          const t = need({ name: f[1] });
+          if (!grouped.has(t)) { grouped.add(t); t.grouping = true; t.groupTaken = false; }
+          if (f[0] === 'add') refs[f[2]] = posts['/api/table/add']({ name: f[1] }).id;
+          else if (f[0] === 'set') posts['/api/table/set']({ name: f[1], id: idOf(f[2]), field: f[3], element: f[4], value: f[5] });
+          else if (f[0] === 'setref') posts['/api/table/set']({ name: f[1], id: idOf(f[2]), field: f[3], element: f[4], value: refs[f[5]] });
+          else if (f[0] === 'remove') posts['/api/table/remove']({ name: f[1], id: idOf(f[2]) });
+          else throw new Error('unknown edit ' + f[0]);
+        }
+      } finally { for (const t of grouped) { t.grouping = false; t.groupTaken = false; } }
+      return { ok: true, ids: refs };
+    },
     '/api/command': (p) => {
       const f = (s.commands || {})[p.name];
       if (!f) throw new Error('no command ' + p.name);
@@ -84,6 +106,8 @@ export function fakeClient(setup) {
   };
 
   const gets = {
+    '/api/tables': () => Object.values(tables).map((t) => ({ name: t.name, rows: t.rows.length, generation: t.generation, changes: t.changes,
+      undo: t.undo.length > 0, redo: t.redo.length > 0, loaded: true, description: t.description, status: t.rows.length + ' rows' })),
     '/api/table': (p) => json(need(p)),
     '/api/readout': (p) => {
       const f = (s.readouts || {})[p.name];

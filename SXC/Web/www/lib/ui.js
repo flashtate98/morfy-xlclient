@@ -143,10 +143,33 @@ export function RefSelect({ store, target, display, value, onChange, filter, non
 
 // --- fields and forms -----------------------------------------------------------------------------------------------------
 
+// Dragging a number field's label left or right changes it (shift x10, alt /10): typing stays the main way.
+// scrub: { value, step, integer, min, max, onInput }.
+// The drag lives on the element (the page redraws during it; the handlers are new each time, the element isn't).
+const drags = new WeakMap();
+function scrubHandlers(scrub) {
+  if (!scrub) return {};
+  return {
+    onPointerDown: (e) => { if (e.button !== 0) return; drags.set(e.currentTarget, { x: e.clientX, value: Number(scrub.value) || 0 }); e.currentTarget.setPointerCapture(e.pointerId); },
+    onPointerMove: (e) => {
+      const start = drags.get(e.currentTarget);
+      if (!start) return;
+      const by = (scrub.integer ? 0.25 : scrub.step || 0.01) * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1);
+      let v = start.value + (e.clientX - start.x) * by;
+      v = clamp(scrub.integer ? Math.round(v) : Number(v.toFixed(5)), scrub.min, scrub.max);
+      scrub.onInput(v);
+    },
+    onPointerUp: (e) => drags.delete(e.currentTarget),
+    onLostPointerCapture: (e) => drags.delete(e.currentTarget)
+  };
+}
+
 // A label and its control, the tooltip on both. `dim`: why the row doesn't use it (shown dimmed and locked).
-export function Field({ label, tooltip, dim, children, wide }) {
+export function Field({ label, tooltip, dim, children, wide, scrub }) {
   const title = dim ? dim + (tooltip ? '\n\n' + tooltip : '') : tooltip || '';
-  return html`<span class=${cx('field-label', dim && 'dim')} title=${title}>${label}</span>
+  const drag = dim ? null : scrub;
+  return html`<span class=${cx('field-label', dim && 'dim', drag && 'scrub')} title=${title + (drag ? (title ? '\n\n' : '') + 'Drag left or right to change it (shift: x10, alt: /10).' : '')}
+      ...${scrubHandlers(drag)}>${label}</span>
     <span class=${cx('field-control', dim && 'dim', wide && 'wide')} title=${title}>${children}</span>`;
 }
 
@@ -185,8 +208,12 @@ export function Form({ store, table, row, skip, only, unused, custom, extra, lab
   for (const f of fields) {
     if (!only && f.group && f.group !== group) { group = f.group; out.push(html`<div class="form-group">${group}</div>`); }
     const dim = unused ? unused(f.name) || '' : '';
-    const control = (custom && custom(f.name, dim)) || html`<${Editor} store=${store} table=${table} row=${row} field=${f} disabled=${!!dim} />`;
-    out.push(html`<${Field} label=${(label && label(f.name)) || f.label || f.name} tooltip=${f.tooltip} dim=${dim}>${control}${extra ? extra(f.name) : null}<//>`);
+    const customControl = custom && custom(f.name, dim);
+    const control = customControl || html`<${Editor} store=${store} table=${table} row=${row} field=${f} disabled=${!!dim} />`;
+    // A single number (not a custom control) can be scrubbed by its label.
+    const numeric = !customControl && f.count === 1 && !f.readOnly && ['int', 'uint', 'float'].includes(f.type);
+    const scrub = numeric ? { value: row[f.name], integer: f.type !== 'float', min: f.type === 'uint' ? 0 : undefined, onInput: (v) => store.set(table, row.id, f.name, v) } : null;
+    out.push(html`<${Field} label=${(label && label(f.name)) || f.label || f.name} tooltip=${f.tooltip} dim=${dim} scrub=${scrub}>${control}${extra ? extra(f.name) : null}<//>`);
   }
   return html`<div class="form">${out}</div>`;
 }

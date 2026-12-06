@@ -64,6 +64,8 @@ h2 { margin: 0; font-size: 13px; font-weight: 600; }
 .field-label { color: var(--muted); white-space: nowrap; cursor: help; }
 .field-control { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
 .field-label.dim, .field-control.dim { opacity: 0.35; }
+.field-label.scrub { cursor: ew-resize; user-select: none; touch-action: none; }
+.field-label.scrub:hover { color: var(--text); }
 
 /* --- controls --- */
 input, select, button, textarea { font: inherit; color: var(--text); background: var(--field); border: 1px solid #3b3f47; border-radius: 3px; padding: 2px 5px; }

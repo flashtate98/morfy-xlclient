@@ -294,6 +294,113 @@ namespace {
         });
     }
 
+    // One element of a row's field from text; 0, or an HTTP status with the reason.
+    int SetField(SXC::Data::Table& t, uint32_t id, const std::string& fieldName, uint32_t element, const std::string& value, std::string& error) {
+        const SXC::Data::Schema& schema = t.GetSchema();
+        const int index = schema.IndexOf(fieldName.c_str());
+        SXC::Data::Row row = t.Find(id);
+
+        if (index < 0 || !row) {
+            error = index < 0 ? "no field " + fieldName : "no row " + std::to_string(id);
+            return 404;
+        }
+
+        const SXC::Data::Field& field = schema.FieldAt(static_cast<size_t>(index));
+
+        if (element >= field.count || field.type == SXC::Data::FieldType::Id || field.readOnly) {
+            error = fieldName + " is not editable";
+            return 400;
+        }
+
+        if (field.IsString()) {
+            row.SetString(index, element, value.c_str());
+        } else if (field.IsFloat()) {
+            row.SetFloat(index, element, std::strtof(value.c_str(), nullptr));
+        } else if (field.IsSigned() || field.type == SXC::Data::FieldType::ForeignKey) {
+            row.SetInt(index, element, static_cast<int32_t>(std::strtol(value.c_str(), nullptr, 10)));
+        } else {
+            row.SetUint(index, element, static_cast<uint32_t>(std::strtoul(value.c_str(), nullptr, 0)));
+        }
+
+        return 0;
+    }
+
+    // POST /api/batch: several edits as one job and one undo step per table they touch (kb: web-ui) - "+ bone" adds a
+    // bone and its rule, and undoes as one. `ops`: a line per edit, fields tab-separated and each percent-encoded:
+    //   add <table> <ref>                                   a new row; later lines name its id as @ref
+    //   set <table> <id|@ref> <field> <element> <value>
+    //   setref <table> <id|@ref> <field> <element> <ref>    the field set to @ref's id
+    //   remove <table> <id|@ref>
+    // Replies { ok, ids: { ref: id } }; stops at the first failing line (the lines before it stay, as one step).
+    void Batch(const std::string& ops, Reply& r) {
+        std::vector<SXC::Data::Table*> grouped;
+        std::vector<std::pair<std::string, uint32_t>> refs;
+        const auto refOf = [&refs](const std::string& name) -> uint32_t {
+            for (const auto& p : refs) if (p.first == name) return p.second;
+            return 0;
+        };
+        const auto idOf = [&](const std::string& text) -> uint32_t {
+            return !text.empty() && text[0] == '@' ? refOf(text.substr(1)) : static_cast<uint32_t>(std::strtoul(text.c_str(), nullptr, 10));
+        };
+        std::string error;
+        int status = 0;
+        size_t lineNo = 0;
+
+        for (size_t start = 0; start < ops.size() && !status; lineNo++) {
+            size_t end = ops.find('\n', start);
+            if (end == std::string::npos) end = ops.size();
+            std::vector<std::string> f;
+
+            for (size_t a = start; a <= end;) {
+                size_t tab = ops.find('\t', a);
+                if (tab == std::string::npos || tab > end) tab = end;
+                f.push_back(httplib::decode_uri_component(ops.substr(a, tab - a)));   // the page's encodeURIComponent
+                a = tab + 1;
+            }
+
+            start = end + 1;
+            if (f.empty() || f[0].empty()) continue;
+            SXC::Data::Table* t = f.size() > 1 ? SXC::Data::Get(f[1].c_str()) : nullptr;
+
+            if (!t) {
+                status = 404;
+                error = "no table " + (f.size() > 1 ? f[1] : std::string());
+                break;
+            }
+
+            if (std::find(grouped.begin(), grouped.end(), t) == grouped.end()) {
+                t->BeginGroup();
+                grouped.push_back(t);
+            }
+
+            if (f[0] == "add" && f.size() >= 3) {
+                refs.emplace_back(f[2], t->Add().Id());
+            } else if ((f[0] == "set" || f[0] == "setref") && f.size() >= 6) {
+                const std::string value = f[0] == "setref" ? std::to_string(refOf(f[5])) : f[5];
+                status = SetField(*t, idOf(f[2]), f[3], static_cast<uint32_t>(std::strtoul(f[4].c_str(), nullptr, 10)), value, error);
+            } else if (f[0] == "remove" && f.size() >= 3) {
+                const SXC::Data::Row row = t->Find(idOf(f[2]));
+                if (row) t->Remove(row.Index()); else { status = 404; error = "no row " + f[2]; }
+            } else {
+                status = 400;
+                error = "line " + std::to_string(lineNo + 1) + ": unknown edit " + f[0];
+            }
+        }
+
+        for (SXC::Data::Table* t : grouped) {
+            t->EndGroup();
+        }
+
+        if (status) {
+            Error(r, status, "batch line " + std::to_string(lineNo) + ": " + error);
+            return;
+        }
+
+        r.body = "{\"ok\":true,\"ids\":{";
+        for (size_t i = 0; i < refs.size(); i++) r.body += (i ? "," : "") + SXC::Web::Quote(refs[i].first) + ":" + std::to_string(refs[i].second);
+        r.body += "}}";
+    }
+
     void Ok(SXC::Data::Table& t, Reply& r, const std::string& extra = std::string()) {
         r.body = "{\"ok\":true";
         Append(r.body, ",\"generation\":%u", t.Generation());
@@ -328,34 +435,21 @@ namespace {
             const uint32_t element = static_cast<uint32_t>(std::strtoul(Param(req, "element").c_str(), nullptr, 10));
             const std::string value = Param(req, "value");
             WithTable(req, res, [id, fieldName, element, value](SXC::Data::Table& t, Reply& r) {
-                const SXC::Data::Schema& schema = t.GetSchema();
-                const int index = schema.IndexOf(fieldName.c_str());
-                SXC::Data::Row row = t.Find(id);
+                std::string error;
+                const int status = SetField(t, id, fieldName, element, value, error);
 
-                if (index < 0 || !row) {
-                    Error(r, 404, index < 0 ? "no field " + fieldName : "no row " + std::to_string(id));
+                if (status) {
+                    Error(r, status, error);
                     return;
-                }
-
-                const SXC::Data::Field& field = schema.FieldAt(static_cast<size_t>(index));
-
-                if (element >= field.count || field.type == SXC::Data::FieldType::Id || field.readOnly) {
-                    Error(r, 400, "not editable");
-                    return;
-                }
-
-                if (field.IsString()) {
-                    row.SetString(index, element, value.c_str());
-                } else if (field.IsFloat()) {
-                    row.SetFloat(index, element, std::strtof(value.c_str(), nullptr));
-                } else if (field.IsSigned() || field.type == SXC::Data::FieldType::ForeignKey) {
-                    row.SetInt(index, element, static_cast<int32_t>(std::strtol(value.c_str(), nullptr, 10)));
-                } else {
-                    row.SetUint(index, element, static_cast<uint32_t>(std::strtoul(value.c_str(), nullptr, 0)));
                 }
 
                 Ok(t, r);
             });
+        });
+
+        s.Post("/api/batch", [](const httplib::Request& req, httplib::Response& res) {
+            const std::string ops = Param(req, "ops");
+            OnMain(res, [ops](Reply& r) { Batch(ops, r); });
         });
 
         s.Post("/api/table/add", [](const httplib::Request& req, httplib::Response& res) {

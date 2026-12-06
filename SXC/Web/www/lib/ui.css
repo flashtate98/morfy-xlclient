@@ -3,6 +3,7 @@
   --bg: #16171a; --panel: #1f2126; --panel-2: #262930; --line: #30343b; --field: #15161a; --text: #e8e8e8; --muted: #9aa0a8;
   --accent: #4a90e2; --select: #2f4a6b; --hover: #2a2d33; --own: #f0c860; --ok: #8fd694; --warn: #f0c860; --bad: #f08a6a;
   --add: #6eeb78; --cut: #ff5a5a; --gap: 8px;
+  color-scheme: dark;   /* the browser's own parts (scrollbars, pickers) dark too */
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -87,8 +88,31 @@ button.danger { background: transparent; border-color: #7a4031; color: var(--bad
 button.danger:hover { background: #3a2420; }
 button.mini { padding: 0 6px; font-size: 11px; line-height: 16px; }
 .filters { display: inline-flex; gap: 8px; align-items: center; }
+.model-picker { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* --- curves (lib/curves.js) --- */
+.curve-graph { width: 100%; max-width: 640px; height: auto; display: block; background: var(--field); border: 1px solid var(--line); border-radius: 3px; touch-action: none; }
+.curve-graph text { fill: var(--muted); font-size: 11px; }
+.curve-graph.dragging { cursor: grabbing; }
+.curve-one { stroke: #4a4f58; stroke-dasharray: 4 4; }
+.curve-axis { stroke: #3b3f47; }
+.curve-line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.curve-mini .curve-line { stroke-width: 1.5; }
+.curve-now-line { stroke: var(--own); stroke-width: 1.5; }
+.curve-now { fill: var(--own); }
+.curve-key { fill: var(--bg); stroke: var(--text); stroke-width: 2; cursor: grab; }
+.curve-key.hot { stroke: var(--own); }
+.curve-mini { width: 64px; height: 18px; flex: none; }
+.curve-row .curve-factor { width: 46px; text-align: right; color: #9fd0ff; font-variant-numeric: tabular-nums; font-size: 12px; }
+.curve-list .tree { max-height: 260px; overflow-y: auto; }
+.curve-editor { display: flex; flex-direction: column; gap: 6px; }
+.curve-keys { display: flex; flex-direction: column; gap: 2px; }
+.curve-key-row { display: grid; grid-template-columns: 96px 96px 110px 28px; gap: 4px; align-items: center; padding: 1px 2px; border-radius: 3px; }
+.curve-key-row.head { color: var(--muted); font-size: 12px; }
+.curve-key-row.hot { background: var(--hover); }
 
 /* Options and the chosen value coloured by what they are (a model's physics: ours orange, the file's blue). */
 option.editor, select.editor { color: #ffb070; }
 option.file, select.file { color: #78dcff; }
+option.role, select.role { color: #9fd0ff; }   /* shared lines from a role (the particle editor's blue) */
 option { color: var(--text); background: var(--field); }

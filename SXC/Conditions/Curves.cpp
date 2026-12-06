@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
 #include "Engine/Source/Tempest/C3Vector.h"
@@ -11,6 +13,7 @@
 #include "SXC/Data/Data.h"
 #include "SXC/Grass/Grass.h"
 #include "SXC/Water/Flow.h"
+#include "SXC/Web/Web.h"
 #include "WoW/Source/WorldClient/DayNight__DNInfo.h"
 #include "WoW/Source/WorldClient/MapWeather.h"
 #include "WoW/Source/WorldClient/World.h"
@@ -280,6 +283,45 @@ namespace SXC::Curves {
         return kInputs;
     }
 
+    std::string InputsReadout(const std::string&) {
+        std::string out = "{\"inputs\":[";
+        uint32_t count = 0;
+        const InputInfo* list = InputList(count);
+
+        for (uint32_t k = 0; k < count; k++) {
+            const InputInfo& i = list[k];
+            out += k ? "," : "";
+            out += "{\"id\":" + std::to_string(i.id) + ",\"name\":" + SXC::Web::Quote(i.name) + ",\"min\":" + SXC::Web::Number(i.minimum) +
+                   ",\"max\":" + SXC::Web::Number(i.maximum) + ",\"wraps\":" + (i.wraps ? "true" : "false") + ",\"local\":" +
+                   (i.local ? "true" : "false") + ",\"tooltip\":" + SXC::Web::Quote(i.tooltip) + ",\"unit\":" + SXC::Web::Quote(i.unit) +
+                   ",\"group\":" + SXC::Web::Quote(i.group) + ",\"liquid\":" + (i.liquid ? "true" : "false") + "}";
+        }
+
+        // The liquid filter's values (Curves.Liquid) and which LiquidType categories each lets through.
+        out += "],\"liquids\":[{\"id\":0,\"name\":\"all water\",\"categories\":[0,1,3]},{\"id\":1,\"name\":\"any\",\"categories\":[0,1,2,3]},"
+               "{\"id\":2,\"name\":\"fresh water\",\"categories\":[0]},{\"id\":3,\"name\":\"salt water\",\"categories\":[1]},"
+               "{\"id\":4,\"name\":\"magma\",\"categories\":[2]},{\"id\":5,\"name\":\"slime\",\"categories\":[3]}]";
+        return out + ",\"provider\":" + (HasProvider() ? "true" : "false") + "}";
+    }
+
+    std::string AtReadout(const std::string& arg) {
+        Spot spot;
+
+        if (std::sscanf(arg.c_str(), "%f,%f,%f", &spot.x, &spot.y, &spot.z) != 3) {
+            return "{\"error\":\"arg: x,y,z\"}";
+        }
+
+        std::string out = "{\"inputs\":{";
+        uint32_t count = 0;
+        const InputInfo* list = InputList(count);
+
+        for (uint32_t k = 0; k < count; k++) {
+            out += (k ? ",\"" : "\"") + std::to_string(list[k].id) + "\":" + SXC::Web::Number(Read(list[k].id, spot, LiquidAny));
+        }
+
+        return out + "}}";
+    }
+
     void Register() {
         if (s_curves) {
             return;
@@ -294,6 +336,11 @@ namespace SXC::Curves {
         s_keyAt = s_keys->GetSchema().IndexOf("At");
         s_keyFactor = s_keys->GetSchema().IndexOf("Factor");
         s_keyEase = s_keys->GetSchema().IndexOf("Ease");
+
+        // For the web pages' curve editor (kb: web-ui): any page with curves reads the inputs from here.
+        SXC::Web::AddReadout("curves.inputs", "The curves' inputs (range, unit, group, wraps, local, liquid), the liquid filters, "
+                                              "whether a mod provides its inputs.", InputsReadout);
+        SXC::Web::AddReadout("curves.at", "Every input at a world spot (arg: \"x,y,z\"; liquid inputs unfiltered).", AtReadout);
     }
 
     Data::Table* CurveTable() {

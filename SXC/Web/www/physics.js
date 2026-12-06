@@ -8,13 +8,10 @@ import { createStore } from './lib/store.js';
 import { realClient } from './lib/client.js';
 import { fakeClient } from './lib/fake.js';
 import { useEffect, useRef } from './lib/preact.js';
+import { ModelPicker } from './lib/models.js';
 import { html, mount, Toolbar, Section, Form, Tree, Badge, Button, Empty, Select, Checkbox, NumberInput, fmt, cx } from './lib/ui.js';
 
 const TABLES = ['PhysicsBodies', 'PhysicsJoints', 'ModelBones', 'ModelBoneRules'];
-// The model list's filter by folder, as the light editor's (kept between visits).
-const FOLDERS = ['character', 'creature', 'world', 'item', 'rest'];
-const FOLDERS_ON = Object.fromEntries(FOLDERS.map((f) => [f, true]));
-const folderOf = (key) => FOLDERS.slice(0, 4).find((f) => key.startsWith(f + '\\')) || 'rest';
 const useFake = new URLSearchParams(location.search).has('fake');
 const client = useFake ? fakeClient((await import('./physics.fake.js')).fakePhysics()) : realClient();
 const store = createStore(client, {
@@ -25,8 +22,7 @@ const store = createStore(client, {
     newBone: null,      // the new-bone panel: { parentBone, parentNew, name }
     pick: null,         // a rule being picked: { bone: <row>, mode, kind: 'island' | 'submesh' }
     drawShapes: true, hidden: [], limits: false, mass: false,
-    marker: true,       // the editor's drawing in the world at all (off: the game as it is)
-    folders: { ...FOLDERS_ON, ...JSON.parse(localStorage.getItem('physicsFolders') || '{}') }
+    marker: true        // the editor's drawing in the world at all (off: the game as it is)
   }
 });
 const ui = store.state.ui;
@@ -266,12 +262,6 @@ function notPlacedWhy(m) {
 function Scope() {
   const r = store.state.readouts.models;
   const m = model();
-  const all = r && r.models ? r.models : [];
-  // Filtered by folder; the selected model stays in the list whatever the filter says.
-  const list = all.filter((x) => ui.folders[folderOf(x.key)] || x.id === ui.model);
-  const options = list.map((x) => ({ value: x.id, className: x.physics !== 'none' ? x.physics : '', title: x.key,
-    label: x.name + ' - ' + fmt(x.distance, 1) + ' yd' + (x.physics === 'editor' ? ' - editor' : x.physics === 'file' ? ' - file physics' : '') }));
-  const setFolder = (f, on) => { const folders = { ...ui.folders, [f]: on }; localStorage.setItem('physicsFolders', JSON.stringify(folders)); store.setUi({ folders }); };
   const badges = [];
   if (m) {
     const a = m.added;
@@ -282,13 +272,9 @@ function Scope() {
     if (a.waiting) badges.push(html`<${Badge} kind="warn" title=${notPlacedWhy(m)}>${a.waiting} waiting<//>`);
   }
   return html`<div class="scope">
-    <span class="muted">Model</span>
-    ${r && r.inWorld === false ? html`<span class="muted">not in the world</span>` : html`<${Select} value=${ui.model} options=${options}
-      placeholder=${list.length ? 'pick a model near you…' : all.length ? 'none in the chosen folders' : 'no model within 30 yd'}
-      onChange=${(id) => { store.setUi({ model: id, sel: '', newBone: null, pick: null }); modelPoll.now(); syncMarker(); }} />`}
-    <span class="filters" title="Which models the list shows, by folder (rest: everything else). Nearest first, within 30 yd, measured to each model's bounds.">
-      ${FOLDERS.map((f) => html`<${Checkbox} label=${f} checked=${ui.folders[f]} onChange=${(v) => setFolder(f, v)} />`)}
-    </span>
+    <${ModelPicker} store=${store} page="physics" models=${r && r.models} inWorld=${r ? r.inWorld : undefined} value=${ui.model} empty="no model within 30 yd"
+      optionClass=${(x) => (x.physics !== 'none' ? x.physics : '')} optionLabel=${(x) => (x.physics === 'editor' ? ' - editor' : x.physics === 'file' ? ' - file physics' : '')}
+      onChange=${(id) => { store.setUi({ model: id, sel: '', newBone: null, pick: null }); modelPoll.now(); syncMarker(); }} />
     ${badges}
     <span class="spacer"></span>
     <${Checkbox} label="bones" checked=${ui.marker} title="The editor's drawing in the world: the selected bone, its vertices, bones, bodies, joints, shapes. Off: the game as it is." onChange=${(v) => { store.setUi({ marker: v }); syncMarker(); }} />

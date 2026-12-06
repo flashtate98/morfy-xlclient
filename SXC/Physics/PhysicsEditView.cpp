@@ -95,6 +95,24 @@ namespace {
         return std::sqrt(x * x + y * y + z * z);
     }
 
+    // How near the player is to the model: the nearest point of its bounds in the world (0 inside), as the light editor
+    // measures - its bone 0 or origin can sit far from what you see (a lamp's root at the post's foot, a tall tree).
+    float BoxDistance(const CM2Model* model, const C3Vector& player) {
+        const CAaBox& e = model->m_shared->m_data->m_bounds.m_extent;
+        C3Vector lo(1e30f, 1e30f, 1e30f), hi(-1e30f, -1e30f, -1e30f);
+
+        for (int k = 0; k < 8; k++) {
+            const C3Vector c = C3Vector(k & 1 ? e.t.x : e.b.x, k & 2 ? e.t.y : e.b.y, k & 4 ? e.t.z : e.b.z) * model->m_worldTransform;
+            lo = C3Vector(std::min(lo.x, c.x), std::min(lo.y, c.y), std::min(lo.z, c.z));
+            hi = C3Vector(std::max(hi.x, c.x), std::max(hi.y, c.y), std::max(hi.z, c.z));
+        }
+
+        const float dx = std::max({ lo.x - player.x, 0.0f, player.x - hi.x });
+        const float dy = std::max({ lo.y - player.y, 0.0f, player.y - hi.y });
+        const float dz = std::max({ lo.z - player.z, 0.0f, player.z - hi.z });
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
     void Collect(CM2Model* model, int depth, const C3Vector& player, float range, std::vector<Found>& out) {
         if (!model || depth > kMaxAttachDepth) {
             return;
@@ -103,7 +121,7 @@ namespace {
         const bool listed = std::any_of(out.begin(), out.end(), [model](const Found& f) { return f.model == model; });
 
         if (!listed && Current(model)) {
-            const float distance = Distance(BoneAt(model, 0), player);
+            const float distance = BoxDistance(model, player);
 
             if (distance <= range) {
                 out.push_back(Found{ model, distance });
@@ -179,7 +197,7 @@ namespace {
 
         std::string out = "{\"inWorld\":true,\"selected\":{\"model\":" + SXC::Web::Quote(g_selected ? IdOf(g_selected) : "") +
                           ",\"bone\":" + std::to_string(g_bone) + "},\"models\":[";
-        const size_t count = std::min<size_t>(found.size(), 80);
+        const size_t count = std::min<size_t>(found.size(), 200);   // the page filters them by folder
 
         for (size_t i = 0; i < count; i++) {
             const CM2Model* m = found[i].model;
@@ -218,7 +236,8 @@ namespace {
         SXC::ModelBones::Status added;
         const bool hasAdded = SXC::ModelBones::StatusOf(shared, added);
         out += ",\"added\":{\"loaded\":" + std::string(hasAdded ? "true" : "false") + ",\"original\":" + std::to_string(added.original) +
-               ",\"total\":" + std::to_string(added.total) + ",\"used\":" + std::to_string(added.used) + ",\"waiting\":" + std::to_string(added.waiting) + "}";
+               ",\"total\":" + std::to_string(added.total) + ",\"used\":" + std::to_string(added.used) + ",\"waiting\":" + std::to_string(added.waiting) +
+               ",\"retail\":" + (added.retail ? "true" : "false") + "}";
 
         std::vector<SXC::ModelBones::Geoset> geosets;
         SXC::ModelBones::GeosetsOf(shared, geosets);

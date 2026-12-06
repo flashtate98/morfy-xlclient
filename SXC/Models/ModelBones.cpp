@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "Engine/Source/Gx/CGxBuf.h"
 #include "Engine/Source/Model2/M2Cache.h"
@@ -160,6 +161,7 @@ namespace {
     uint32_t s_generation = ~0u;
     std::unordered_map<std::string, ModelRows> s_rows;
     std::unordered_map<const CM2Shared*, State> s_state;
+    std::unordered_set<const CM2Shared*> s_retail;   // models the retail loader read (for the editor)
 
     // Parents first (a chain's root, then its links); a loop of parents is cut where it closes.
     void Order(std::vector<BoneRow>& bones) {
@@ -744,6 +746,11 @@ namespace SXC::ModelBones {
             if (found != s_rows.end()) rows = found->second;
         }
 
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            if (retail) s_retail.insert(shared); else s_retail.erase(shared);
+        }
+
         const bool edited = !rows.bones.empty() || SXC::PhysicsEdits::HasRows(key);
         // Retail files (read by the retail loader into the same layout) only when edited (2026-12-06, first tried on
         // 7az_ivybush_a03): "spare bones on every model" leaves them alone until they've proven themselves.
@@ -923,6 +930,7 @@ namespace SXC::ModelBones {
         out = Status();
         out.original = out.total = shared && shared->m_data ? shared->m_data->m_bones.m_count : 0;
         std::lock_guard<std::mutex> lock(s_mutex);
+        out.retail = s_retail.count(shared) != 0;
         const auto st = s_state.find(shared);
         const auto rows = s_rows.find(ModelKey(shared ? shared->m_fileName : ""));
         if (st == s_state.end()) {

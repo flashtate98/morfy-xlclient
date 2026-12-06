@@ -63,6 +63,7 @@ namespace SXC::ModelBones {
         uint32_t total = 0;      // with ours
         uint32_t used = 0;       // ours given to rows
         uint32_t waiting = 0;    // rows of this model without a bone (none free: load the model again)
+        bool retail = false;     // read by the retail loader (added bones only with rows of its own)
     };
     bool StatusOf(const CM2Shared* shared, Status& out);
 

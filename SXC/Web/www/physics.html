@@ -4,25 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SXC tools: physics</title>
-<link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="particles.css">
+<link rel="stylesheet" href="lib/ui.css">
 <link rel="stylesheet" href="physics.css">
 </head>
 <body>
-<header>
-  <h1>SXC tools</h1>
-  <nav><a href="index.html">Tables</a><a href="particles.html">Particles</a><a href="physics.html" class="current">Physics</a></nav>
-  <span id="player" class="muted"></span>
-  <span id="saveBar"></span>
-  <span id="link" class="status off">connecting…</span>
-</header>
-<p class="intro muted">Pick a model near you, then a bone: <b>+ body</b> fits a capsule to the vertices skinned to it, hinges it at the top of those vertices and hangs it from the body that holds that point (a chain), or else from the nearest bone above that only follows its animation (the post) - a lamp or a sign swings at once. A <b>body</b> is a piece that moves; a <b>joint</b> ties it to what it hangs from, at the <b>anchor</b>: the point it turns around. A bone with its own animation springs back to it (<b>target: the animation</b>), so a baked sway stays, softened and pushed by wind and units; past the physics range the bone plays its animation anyway. Edits apply in game at once; Save writes the tables.</p>
-<main class="particles">
-  <div class="col" id="left"></div>
-  <div class="col" id="middle"></div>
-  <div class="col" id="right"></div>
-</main>
-<script src="sxc.js"></script>
-<script src="physics.js"></script>
+<div id="app"></div>
+<script type="module" src="physics.js"></script>
 </body>
 </html>

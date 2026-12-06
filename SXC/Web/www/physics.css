@@ -1,17 +1,7 @@
-.models.phys button { grid-template-columns: 1fr 52px 34px 56px; }
-.bones { display: flex; flex-direction: column; max-height: 520px; overflow-y: auto; border: 1px solid var(--line); border-radius: 3px; }
-.bones button { display: grid; grid-template-columns: 1fr 64px 70px 56px; gap: 6px; text-align: left; background: transparent; border: 0; border-radius: 0; padding: 3px 6px; color: var(--text); }
-.bones button:hover { background: #2a2d33; }
-.bones button.current { background: #2f4a6b; }
-.bones .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: Consolas, monospace; }
-.badge { font-size: 11px; padding: 0 5px; border-radius: 3px; background: #33373f; color: var(--muted); justify-self: start; }
-.badge.anim { background: #3b3320; color: #e8c46a; }
-.badge.body { background: #3a2a1e; color: #ffa45a; }
-.badge.editor { background: #3a2a1e; color: #ffa45a; }
-.badge.file { background: #1e2c3a; color: #78dcff; }
-.form { display: grid; grid-template-columns: 120px 1fr; gap: 5px 10px; align-items: center; }
-.form .group { grid-column: 1 / -1; color: var(--muted); font-size: 12px; margin-top: 6px; border-bottom: 1px solid var(--line); }
-.form .vec { display: flex; gap: 4px; }
-.form .vec input { width: 72px; }
-.form input[type=number] { width: 90px; }
-.form input[type=text] { width: 100%; }
+/* The physics page's own layout; everything else is lib/ui.css (kb: web-ui). */
+.pick-list { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 3px; }
+.rule-box.focused { border-color: var(--accent); }
+.rule-box h2.add, .add-label { color: var(--add); }
+.rule-box h2.cut, .add-label.cut { color: var(--cut); }
+.add-label { min-width: 48px; font-size: 12px; }
+.hint.error { color: var(--bad); }
